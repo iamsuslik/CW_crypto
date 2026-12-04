@@ -1,0 +1,9 @@
+# Visual Studio / .NET
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+*.suo
+project.lock.json
+project.fragment.lock.json
+artifacts/
