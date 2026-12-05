@@ -1,10 +1,12 @@
-﻿using MyCryptoProject.Core.Algorithms;
-using MyCryptoProject.Core.Interfaces;
-using MyCryptoProject.Core.Enums;
-using MyCryptoProject.Core.Context;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.DependencyInjection;
+﻿using MyCryptoProject.Server.Messaging;
 
-using AppPaddingMode = MyCryptoProject.Core.Enums.PaddingMode;
+var builder = WebApplication.CreateBuilder(args);
 
-... 
+builder.Services.AddFragmentBroker(builder.Configuration);
+// сюда позже добавятся: контроллеры/gRPC, база данных, сервисы авторизации и контактов
+
+var app = builder.Build();
+
+app.MapGet("/health", () => "ok");   // чтобы было что проверить в браузере
+
+app.Run();
