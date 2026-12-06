@@ -5,6 +5,7 @@ using MyCryptoProject.Core.Context;
 using MyCryptoProject.Core.Enums;
 using MyCryptoProject.Core.Interfaces;
 using MyCryptoProject.Core.Padding;
+using MyCryptoProject.Core.KeyExchange;
 using CipherMode = MyCryptoProject.Core.Enums.CipherMode;
 using AppPad = MyCryptoProject.Core.Enums.PaddingMode;
 
@@ -254,6 +255,143 @@ foreach (var cipherName in new[] { "RC6", "Twofish" })
     Directory.Delete(dir, true);
 }
 
+
+
+// ---------- 9. Диффи-Хеллман ----------
+{
+    string Hx(byte[] b) => Convert.ToHexString(SHA256.HashData(b));
+    BigInteger HexInt(string h) => BigInteger.Parse("0" + h, System.Globalization.NumberStyles.HexNumber);
+    bool Prime(BigInteger n)
+    {
+        foreach (int sp in new[] { 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37 })
+            if (n == sp) return true; else if (n % sp == 0) return false;
+        var d = n - 1; int r = 0;
+        while (d.IsEven) { d >>= 1; r++; }
+        foreach (int a in new[] { 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37 })
+        {
+            var x = BigInteger.ModPow(a, d, n);
+            if (x.IsOne || x == n - 1) continue;
+            bool comp = true;
+            for (int i = 0; i < r - 1; i++) { x = x * x % n; if (x == n - 1) { comp = false; break; } }
+            if (comp) return false;
+        }
+        return true;
+    }
+
+    // параметры групп
+    foreach (var grp in new[] { DhGroup.Modp2048, DhGroup.Modp3072 })
+    {
+        Check($"{grp.Name}: p prime", Prime(grp.P));
+        Check($"{grp.Name}: q=(p-1)/2 prime", Prime(grp.Q));
+        Check($"{grp.Name}: p mod 8 == 7", (int)(grp.P % 8) == 7);
+        Check($"{grp.Name}: 2^q mod p == 1 (g in subgroup of order q)", BigInteger.ModPow(2, grp.Q, grp.P).IsOne);
+        Check($"{grp.Name}: byte length", grp.ByteLength == (int)((grp.P.GetBitLength() + 7) / 8));
+    }
+    Check("MODP-2048 bits", DhGroup.Modp2048.P.GetBitLength() == 2048);
+    Check("MODP-3072 bits", DhGroup.Modp3072.P.GetBitLength() == 3072);
+    Check("MODP-2048 starts with FFFFFFFF FFFFFFFF C90FDAA2 2168C234",
+        Convert.ToHexString(DhGroup.Modp2048.P.ToByteArray(isUnsigned: true, isBigEndian: true)[..16]) == "FFFFFFFFFFFFFFFFC90FDAA22168C234");
+
+    // известные ответы (посчитаны независимо на Python)
+    var g = DhGroup.Modp2048;
+    var xa = HexInt("2bd806c97f0e00af1a1fc3328fa763a9269723c8db8fac4f93af71db186d6e90");
+    var xb = HexInt("81b637d8fcd2c6da6359e6963113a1170de795e4b725b84d1e0b4cfd9ec58ce9");
+    var A = DiffieHellman.FromPrivateKeyForTesting(g, xa);
+    var B = DiffieHellman.FromPrivateKeyForTesting(g, xb);
+    Check("DH KAT: public A", Hx(A.GetPublicKeyBytes()) == "F282CF5FF7D90D4DE10D3CF341D43B8508D67B81AEC8730C81377DFDB2712AD2");
+    Check("DH KAT: public B", Hx(B.GetPublicKeyBytes()) == "904F25471B69FD0BD8FF4AD8BA5C275BAFFD4820AEAB47281CCD5EC5D6ACF957");
+    var zA = A.ComputeSharedSecret(B.GetPublicKeyBytes());
+    var zB = B.ComputeSharedSecret(A.GetPublicKeyBytes());
+    Check("DH KAT: shared secret equal on both sides", Eq(zA, zB));
+    Check("DH KAT: shared secret value", Hx(zA) == "1147DE10B2359EC98876A6A6ECBF2B41CCE805499B074095DDF703D9D41C4213");
+    var info = System.Text.Encoding.UTF8.GetBytes("chat-1|Twofish");
+    Check("KDF KAT 16 bytes", Convert.ToHexString(DiffieHellman.DeriveKey(zA, 16, info)) == "2353D45EC422C0B02DB144E416AFFCAF");
+    Check("KDF KAT 48 bytes (2 blocks)", Convert.ToHexString(DiffieHellman.DeriveKey(zA, 48, info)) ==
+        "2353D45EC422C0B02DB144E416AFFCAFC0A380586FA1C3E4408AF937898B873DE489B3186CBD664712FD49E0BDE838CB");
+    Check("KDF: different info -> different key", !Eq(DiffieHellman.DeriveKey(zA, 16, info), DiffieHellman.DeriveKey(zA, 16, System.Text.Encoding.UTF8.GetBytes("chat-2|Twofish"))));
+    Check("KDF: prefix property", Eq(DiffieHellman.DeriveKey(zA, 16, info), DiffieHellman.DeriveKey(zA, 32, info)[..16]));
+
+    // отпечаток и атака "человек посередине"
+    string fp = DiffieHellman.Fingerprint(A.GetPublicKeyBytes(), B.GetPublicKeyBytes());
+    Check("Fingerprint KAT", fp == "A6EA 5214 2268 8757 AA03 19EE 0BB0 45EF");
+    Check("Fingerprint order independent", fp == DiffieHellman.Fingerprint(B.GetPublicKeyBytes(), A.GetPublicKeyBytes()));
+    var eve = new DiffieHellman(g);
+    // Ева подменяет значения: Алиса видит (A, E1), Боб видит (E2, B)
+    Check("MITM changes fingerprint (Alice side)", DiffieHellman.Fingerprint(A.GetPublicKeyBytes(), eve.GetPublicKeyBytes()) != fp);
+    var zAe = A.ComputeSharedSecret(eve.GetPublicKeyBytes());
+    Check("MITM: Eve's secret with Alice != Alice-Bob secret", !Eq(zAe, zA));
+
+    // случайные сессии
+    foreach (var (grp, n) in new[] { (DhGroup.Modp2048, 10), (DhGroup.Modp3072, 2) })
+    {
+        bool allOk = true; var seen = new HashSet<string>();
+        for (int i = 0; i < n; i++)
+        {
+            var a = new DiffieHellman(grp); var b = new DiffieHellman(grp);
+            var pa = a.GetPublicKeyBytes(); var pb = b.GetPublicKeyBytes();
+            allOk &= pa.Length == grp.ByteLength && DiffieHellman.IsValidPublicKey(grp, a.PublicKey);
+            allOk &= Eq(a.ComputeSharedSecret(pb), b.ComputeSharedSecret(pa));
+            allOk &= seen.Add(Convert.ToHexString(pa));
+        }
+        Check($"{grp.Name}: {n} random sessions agree, keys valid and distinct", allOk);
+    }
+
+    // проверка чужих значений
+    var P = g.P;
+    foreach (var (name, y) in new (string, BigInteger)[] { ("0", 0), ("1", 1), ("p-1", P - 1), ("p", P), ("p+1", P + 1), ("-5", -5) })
+        Check($"IsValidPublicKey rejects {name}", !DiffieHellman.IsValidPublicKey(g, y));
+    Check("IsValidPublicKey accepts 2", DiffieHellman.IsValidPublicKey(g, 2));
+    BigInteger nonMember = 0;
+    for (int n = 2; n < 100 && nonMember.IsZero; n++)
+        if (!BigInteger.ModPow(n, g.Q, P).IsOne) nonMember = n;
+    Check("found element outside subgroup", !nonMember.IsZero);
+    Check("IsValidPublicKey rejects element outside subgroup", !DiffieHellman.IsValidPublicKey(g, nonMember));
+
+    byte[] Fixed(BigInteger v) { var raw = v.ToByteArray(isUnsigned: true, isBigEndian: true); var r = new byte[g.ByteLength]; Buffer.BlockCopy(raw, 0, r, g.ByteLength - raw.Length, raw.Length); return r; }
+    bool ThrowsCrypto(Action act) { try { act(); return false; } catch (CryptographicException) { return true; } }
+    Check("ComputeSharedSecret: wrong length", ThrowsCrypto(() => A.ComputeSharedSecret(new byte[g.ByteLength - 1])));
+    Check("ComputeSharedSecret: zero", ThrowsCrypto(() => A.ComputeSharedSecret(new byte[g.ByteLength])));
+    Check("ComputeSharedSecret: one", ThrowsCrypto(() => A.ComputeSharedSecret(Fixed(1))));
+    Check("ComputeSharedSecret: p-1", ThrowsCrypto(() => A.ComputeSharedSecret(Fixed(P - 1))));
+    Check("ComputeSharedSecret: p", ThrowsCrypto(() => A.ComputeSharedSecret(Fixed(P))));
+    Check("ComputeSharedSecret: outside subgroup", ThrowsCrypto(() => A.ComputeSharedSecret(Fixed(nonMember))));
+
+    // собственное возведение в степень против BigInteger.ModPow
+    var rr = new Random(7);
+    BigInteger Rnd(int bytes) { var b = new byte[bytes]; rr.NextBytes(b); return new BigInteger(b, isUnsigned: true); }
+    bool mpOk = true;
+    for (int i = 0; i < 40; i++)
+    {
+        var m = Rnd(32) | 1; var b0 = Rnd(40) - Rnd(20); var e = Rnd(1 + i % 33);
+        var want = BigInteger.ModPow(b0, e, m); if (want.Sign < 0) want += m;
+        mpOk &= DiffieHellman.ModPow(b0, e, m) == want;
+    }
+    mpOk &= DiffieHellman.ModPow(5, 0, 13) == 1 && DiffieHellman.ModPow(5, 3, 1) == 0 && DiffieHellman.ModPow(0, 5, 13) == 0;
+    mpOk &= DiffieHellman.ModPow(2, 100, P) == BigInteger.ModPow(2, 100, P);
+    mpOk &= DiffieHellman.ModPow(HexInt("123456789abcdef0123456789abcdef"), xa, P) == BigInteger.ModPow(HexInt("123456789abcdef0123456789abcdef"), xa, P);
+    Check("own ModPow == BigInteger.ModPow", mpOk);
+
+    // полный сценарий: DH -> ключ -> шифрование сообщения обоими шифрами
+    foreach (var (cname, keyLen) in new[] { ("RC6", 16), ("RC6", 32), ("Twofish", 24), ("Twofish", 32) })
+    {
+        var alice = new DiffieHellman(DhGroup.Modp2048); var bob = new DiffieHellman(DhGroup.Modp2048);
+        var inf = System.Text.Encoding.UTF8.GetBytes("chat-42|" + cname);
+        var kA = DiffieHellman.DeriveKey(alice.ComputeSharedSecret(bob.GetPublicKeyBytes()), keyLen, inf);
+        var kB = DiffieHellman.DeriveKey(bob.ComputeSharedSecret(alice.GetPublicKeyBytes()), keyLen, inf);
+        var ivx = SymmetricCryptoContext.GenerateIv(16);
+        ISymmetricCipher c1 = cname == "RC6" ? new RC6Cipher() : new TwofishCipher();
+        ISymmetricCipher c2 = cname == "RC6" ? new RC6Cipher() : new TwofishCipher();
+        var ctxA = new SymmetricCryptoContext(c1, kA, CipherMode.CBC, AppPad.PKCS7, ivx);
+        var ctxB = new SymmetricCryptoContext(c2, kB, CipherMode.CBC, AppPad.PKCS7, ivx);
+        var msg = System.Text.Encoding.UTF8.GetBytes("Привет, Боб! Это секретное сообщение.");
+        ctxA.Encrypt(msg, out var ct2);
+        ctxB.Decrypt(ct2, out var back);
+        Check($"DH end-to-end {cname}-{keyLen * 8}", Eq(kA, kB) && Eq(back, msg));
+    }
+}
+
+
+
 Console.WriteLine($"\nPASSED: {passes}   FAILED: {fails}");
 return fails == 0 ? 0 : 1;
 
@@ -272,4 +410,5 @@ class AesBlock : ISymmetricCipher
     public byte[] EncryptBlock(byte[] b) => aes.EncryptEcb(b, System.Security.Cryptography.PaddingMode.None);
     public byte[] DecryptBlock(byte[] b) => aes.DecryptEcb(b, System.Security.Cryptography.PaddingMode.None);
 }
+
 
