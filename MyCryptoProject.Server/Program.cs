@@ -1,12 +1,12 @@
-﻿using MyCryptoProject.Server.Messaging;
+﻿using MyCryptoProject.Server;
+using MyCryptoProject.Server.Data.Ef;
+using MyCryptoProject.Server.Messaging;
 
-var builder = WebApplication.CreateBuilder(args);
+var app = ServerHost.Build(args, builder =>
+{
+    builder.Services.AddSqlitePersistence(builder.Configuration);
+    builder.Services.AddFragmentBroker(builder.Configuration);
+});
 
-builder.Services.AddFragmentBroker(builder.Configuration);
-// сюда позже добавятся: контроллеры/gRPC, база данных, сервисы авторизации и контактов
-
-var app = builder.Build();
-
-app.MapGet("/health", () => "ok");   // чтобы было что проверить в браузере
-
+app.EnsureDatabaseCreated();
 app.Run();

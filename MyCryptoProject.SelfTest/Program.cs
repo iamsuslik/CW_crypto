@@ -4,8 +4,8 @@ using MyCryptoProject.Core.Algorithms;
 using MyCryptoProject.Core.Context;
 using MyCryptoProject.Core.Enums;
 using MyCryptoProject.Core.Interfaces;
-using MyCryptoProject.Core.Padding;
 using MyCryptoProject.Core.KeyExchange;
+using MyCryptoProject.Core.Padding;
 using CipherMode = MyCryptoProject.Core.Enums.CipherMode;
 using AppPad = MyCryptoProject.Core.Enums.PaddingMode;
 
@@ -255,8 +255,6 @@ foreach (var cipherName in new[] { "RC6", "Twofish" })
     Directory.Delete(dir, true);
 }
 
-
-
 // ---------- 9. Диффи-Хеллман ----------
 {
     string Hx(byte[] b) => Convert.ToHexString(SHA256.HashData(b));
@@ -391,6 +389,8 @@ foreach (var cipherName in new[] { "RC6", "Twofish" })
 }
 
 
+// ---------- 10. Сервер: пароли, вход, токены, защита от перебора, HTTP API ----------
+await ServerChecks.RunAsync(Check);
 
 Console.WriteLine($"\nPASSED: {passes}   FAILED: {fails}");
 return fails == 0 ? 0 : 1;
@@ -410,5 +410,4 @@ class AesBlock : ISymmetricCipher
     public byte[] EncryptBlock(byte[] b) => aes.EncryptEcb(b, System.Security.Cryptography.PaddingMode.None);
     public byte[] DecryptBlock(byte[] b) => aes.DecryptEcb(b, System.Security.Cryptography.PaddingMode.None);
 }
-
 
