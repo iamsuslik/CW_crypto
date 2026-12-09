@@ -35,7 +35,7 @@ namespace MyCryptoProject.Server.Endpoints
                 return Results.NoContent();
             }).RequireAuth();
 
-            // Проверка, что токен ещё действует; клиент вызывает при запуске
+            // Проверка, что токен ещё действует. клиент вызывает при запуске
             group.MapGet("/me", (HttpContext http) =>
             {
                 var user = http.GetUser();
