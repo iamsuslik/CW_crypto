@@ -73,20 +73,23 @@ namespace MyCryptoProject.Server.Messaging
             lock (_publishLock)
             {
                 var props = _publishChannel.CreateBasicProperties();
-                props.DeliveryMode = 1; // transient: на диск не пишется
+                props.DeliveryMode = 1;
                 props.MessageId = f.MessageId.ToString();
                 props.Headers = new Dictionary<string, object>
                 {
                     ["chatId"] = f.ChatId.ToString(),
                     ["senderId"] = f.SenderId.ToString(),
                     ["index"] = f.Index,
-                    ["total"] = f.Total
+                    ["total"] = f.Total,
+                    ["version"] = (int)f.Version,
+                    ["iv"] = f.Iv ?? Array.Empty<byte>(),
+                    ["delta"] = f.Delta ?? Array.Empty<byte>()
                 };
 
                 _publishChannel.BasicPublish(
                     exchange: "",
                     routingKey: QueueName(f.ChatId, recipientId),
-                    mandatory: true, // нет очереди -> BasicReturn
+                    mandatory: true,
                     basicProperties: props,
                     body: f.Payload);
 
@@ -146,8 +149,15 @@ namespace MyCryptoProject.Server.Messaging
                 Guid.Parse(HeaderString(h["senderId"])),
                 Convert.ToInt32(h["index"]),
                 Convert.ToInt32(h["total"]),
+                Convert.ToByte(h["version"]),
+                HeaderBytes(h, "iv"),
+                HeaderBytes(h, "delta"),
                 ea.Body.ToArray());
         }
+
+        // двоичные заголовки AMQP приходят как byte[]
+        private static byte[] HeaderBytes(IDictionary<string, object> h, string name) =>
+            h.TryGetValue(name, out var v) && v is byte[] b ? b : Array.Empty<byte>();
 
         // строковые заголовки AMQP приходят как byte[] (UTF-8)
         private static string HeaderString(object v) =>
