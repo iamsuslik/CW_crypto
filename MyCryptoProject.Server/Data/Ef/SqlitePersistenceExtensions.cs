@@ -12,6 +12,8 @@ namespace MyCryptoProject.Server.Data.Ef
             services.AddDbContext<AppDbContext>(o => o.UseSqlite(connectionString));
             services.AddScoped<IUserStore, EfUserStore>();
             services.AddScoped<ISessionStore, EfSessionStore>();
+            services.AddScoped<IContactStore, EfContactStore>();
+            services.AddScoped<IChatStore, EfChatStore>();
             return services;
         }
 

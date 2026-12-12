@@ -30,15 +30,24 @@ namespace MyCryptoProject.Server
                 .Validate(o => o.IsValid(out _), "Некорректная секция Auth в конфигурации.")
                 .ValidateOnStart();
 
+            services.AddOptions<ChatOptions>()
+                .Bind(builder.Configuration.GetSection("Chats"))
+                .Validate(o => o.IsValid(out _), "Некорректная секция Chats в конфигурации.")
+                .ValidateOnStart();
+
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<PasswordHasher>();
             services.TryAddSingleton<ILoginThrottle, LoginThrottle>();
             services.TryAddScoped<AuthService>();
+            services.TryAddScoped<ContactService>();
+            services.TryAddScoped<ChatService>();
 
             if (!services.Any(d => d.ServiceType == typeof(IUserStore)) ||
-                !services.Any(d => d.ServiceType == typeof(ISessionStore)))
+                !services.Any(d => d.ServiceType == typeof(ISessionStore)) ||
+                !services.Any(d => d.ServiceType == typeof(IContactStore)) ||
+                !services.Any(d => d.ServiceType == typeof(IChatStore)))
                 throw new InvalidOperationException(
-                    "Не зарегистрированы хранилища IUserStore/ISessionStore. Подключите AddSqlitePersistence() или AddInMemoryPersistence().");
+                    "Не зарегистрированы хранилища IUserStore/ISessionStore/IContactStore/IChatStore. Подключите AddSqlitePersistence() или AddInMemoryPersistence().");
 
             var app = builder.Build();
 
@@ -46,6 +55,8 @@ namespace MyCryptoProject.Server
 
             app.MapGet("/health", () => Results.Json(new { status = "ok" }));
             app.MapAuthEndpoints();
+            app.MapContactEndpoints();
+            app.MapChatEndpoints();
 
             return app;
         }

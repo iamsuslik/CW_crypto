@@ -9,6 +9,8 @@ namespace MyCryptoProject.Server.Data.Ef
 
         public DbSet<User> Users => Set<User>();
         public DbSet<Session> Sessions => Set<Session>();
+        public DbSet<Contact> Contacts => Set<Contact>();
+        public DbSet<Chat> Chats => Set<Chat>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -27,7 +29,24 @@ namespace MyCryptoProject.Server.Data.Ef
                 e.HasKey(x => x.Id);
                 e.Property(x => x.TokenHash).IsRequired();
                 e.HasIndex(x => x.TokenHash).IsUnique(); // поиск по токену
-                e.HasIndex(x => x.ExpiresAtUtc); // очистка просроченных
+                e.HasIndex(x => x.ExpiresAtUtc);
+            });
+
+            modelBuilder.Entity<Contact>(e =>
+            {
+                e.HasKey(x => new { x.OwnerId, x.ContactUserId });
+            });
+
+            modelBuilder.Entity<Chat>(e =>
+            {
+                e.HasKey(x => x.Id);
+                e.Property(x => x.Algorithm).IsRequired().HasMaxLength(32);
+                e.Property(x => x.Mode).IsRequired().HasMaxLength(32);
+                e.Property(x => x.Padding).IsRequired().HasMaxLength(32);
+                e.Property(x => x.GroupId).IsRequired().HasMaxLength(32);
+                e.HasIndex(x => x.InitiatorId);
+                e.HasIndex(x => x.PeerId);
+                e.HasIndex(x => new { x.State, x.CreatedAtUtc });
             });
         }
     }

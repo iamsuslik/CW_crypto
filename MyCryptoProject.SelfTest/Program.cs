@@ -392,6 +392,7 @@ foreach (var cipherName in new[] { "RC6", "Twofish" })
 // ---------- 10. Сервер: пароли, вход, токены, защита от перебора, HTTP API ----------
 await ServerChecks.RunAsync(Check);
 MessagingChecks.Run(Check);
+await ChatChecks.RunAsync(Check);
 
 Console.WriteLine($"\nPASSED: {passes}   FAILED: {fails}");
 return fails == 0 ? 0 : 1;

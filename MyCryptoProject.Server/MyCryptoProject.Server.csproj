@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MyCryptoProject.Contracts\MyCryptoProject.Contracts.csproj" />
+    <ProjectReference Include="..\MyCryptoProject.Core\MyCryptoProject.Core.csproj" />
   </ItemGroup>
 
 </Project>

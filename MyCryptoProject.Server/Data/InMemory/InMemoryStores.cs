@@ -65,6 +65,8 @@ namespace MyCryptoProject.Server.Data.InMemory
             services.AddSingleton<IUserStore, InMemoryUserStore>();
             services.AddSingleton<InMemorySessionStore>();
             services.AddSingleton<ISessionStore>(sp => sp.GetRequiredService<InMemorySessionStore>());
+            services.AddSingleton<IContactStore, InMemoryContactStore>();
+            services.AddSingleton<IChatStore, InMemoryChatStore>();
             return services;
         }
     }
