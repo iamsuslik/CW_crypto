@@ -8,6 +8,7 @@ using MyCryptoProject.Core.KeyExchange;
 using MyCryptoProject.Core.Padding;
 using CipherMode = MyCryptoProject.Core.Enums.CipherMode;
 using AppPad = MyCryptoProject.Core.Enums.PaddingMode;
+using System.Diagnostics.CodeAnalysis;
 
 int fails = 0, passes = 0;
 void Check(string name, bool ok)
@@ -393,6 +394,8 @@ foreach (var cipherName in new[] { "RC6", "Twofish" })
 await ServerChecks.RunAsync(Check);
 MessagingChecks.Run(Check);
 await ChatChecks.RunAsync(Check);
+await FragmentChecks.RunAsync(Check);
+await FragmentChecks.RunRabbitAsync(Check);
 
 Console.WriteLine($"\nPASSED: {passes}   FAILED: {fails}");
 return fails == 0 ? 0 : 1;

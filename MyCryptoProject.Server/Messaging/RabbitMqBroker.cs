@@ -17,7 +17,7 @@ namespace MyCryptoProject.Server.Messaging
         private readonly IConnection _connection;
         private readonly IModel _publishChannel;
         private readonly object _publishLock = new();
-
+        private volatile bool _returned;
         public RabbitMqBroker(IOptions<BrokerOptions> options, ILogger<RabbitMqBroker> log)
         {
             _opt = options.Value;
@@ -30,32 +30,39 @@ namespace MyCryptoProject.Server.Messaging
                 UserName = _opt.UserName,
                 Password = _opt.Password,
                 VirtualHost = _opt.VirtualHost,
-                DispatchConsumersAsync = true, // нужен для AsyncEventingBasicConsumer
+                DispatchConsumersAsync = true,
                 AutomaticRecoveryEnabled = true,
                 ClientProvidedName = "crypto-chat-server"
             };
 
             _connection = factory.CreateConnection();
             _publishChannel = _connection.CreateModel();
-            _publishChannel.ConfirmSelect(); // publisher confirms
+            _publishChannel.ConfirmSelect();
             _publishChannel.BasicReturn += (_, e) =>
-                _log.LogWarning("Фрагмент не доставлен в очередь {Queue}: {Reason}", e.RoutingKey, e.ReplyText);
+            {
+                _returned = true;
+                _log.LogWarning("Фрагмент не принят очередью {Queue}: {Reason}", e.RoutingKey, e.ReplyText);
+            };
         }
 
         public static string QueueName(Guid chatId, Guid userId) => $"chat.{chatId:N}.{userId:N}";
 
         public void EnsureChatQueues(Guid chatId, IEnumerable<Guid> participantIds)
         {
-            var args = new Dictionary<string, object>
-            {
-                ["x-message-ttl"] = _opt.MessageTtlMs,
-                ["x-expires"] = _opt.QueueIdleExpiryMs
-            };
             lock (_publishLock)
             {
                 foreach (var user in participantIds)
+                {
+                    var args = new Dictionary<string, object>
+                    {
+                        ["x-message-ttl"] = _opt.MessageTtlMs,
+                        ["x-expires"] = _opt.QueueIdleExpiryMs,
+                        ["x-max-length-bytes"] = _opt.MaxQueueBytes,
+                        ["x-overflow"] = "reject-publish"
+                    };
                     _publishChannel.QueueDeclare(QueueName(chatId, user),
-                        durable: false, exclusive: false, autoDelete: false, arguments: args);
+                        durable: true, exclusive: false, autoDelete: false, arguments: args);
+                }
             }
         }
 
@@ -68,7 +75,7 @@ namespace MyCryptoProject.Server.Messaging
             }
         }
 
-        public void Publish(FragmentEnvelope f, Guid recipientId)
+        public PublishResult Publish(FragmentEnvelope f, Guid recipientId)
         {
             lock (_publishLock)
             {
@@ -86,6 +93,7 @@ namespace MyCryptoProject.Server.Messaging
                     ["delta"] = f.Delta ?? Array.Empty<byte>()
                 };
 
+                _returned = false;
                 _publishChannel.BasicPublish(
                     exchange: "",
                     routingKey: QueueName(f.ChatId, recipientId),
@@ -93,14 +101,21 @@ namespace MyCryptoProject.Server.Messaging
                     basicProperties: props,
                     body: f.Payload);
 
-                _publishChannel.WaitForConfirmsOrDie(TimeSpan.FromSeconds(5));
+                bool confirmed = _publishChannel.WaitForConfirms(
+                    TimeSpan.FromMilliseconds(_opt.PublishConfirmTimeoutMs), out bool timedOut);
+
+                if (_returned) return PublishResult.QueueMissing;
+                if (timedOut) return PublishResult.Timeout;
+                return confirmed ? PublishResult.Accepted : PublishResult.QueueFull;
             }
         }
 
         public IDisposable Subscribe(Guid chatId, Guid recipientId,
             Func<FragmentEnvelope, CancellationToken, Task<bool>> deliver, CancellationToken ct)
         {
-            var channel = _connection.CreateModel(); // отдельный канал на подписчика
+            EnsureChatQueues(chatId, new[] { recipientId });
+
+            var channel = _connection.CreateModel();
             channel.BasicQos(0, _opt.PrefetchCount, false);
 
             var consumer = new AsyncEventingBasicConsumer(channel);
@@ -114,29 +129,50 @@ namespace MyCryptoProject.Server.Messaging
                 catch (Exception ex)
                 {
                     _log.LogWarning(ex, "Некорректный фрагмент отброшен");
-                    channel.BasicNack(ea.DeliveryTag, multiple: false, requeue: false);
+                    Settle(channel, ea.DeliveryTag, ack: false, requeue: false);
                     return;
                 }
 
+                bool delivered = false;
                 try
                 {
-                    bool ok = await deliver(envelope, ct).ConfigureAwait(false);
-                    if (ok)
-                        channel.BasicAck(ea.DeliveryTag, multiple: false); // только теперь брокер удаляет фрагмент
-                    else
-                        channel.BasicNack(ea.DeliveryTag, multiple: false, requeue: true);
+                    delivered = await deliver(envelope, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
                     _log.LogWarning(ex, "Не удалось передать фрагмент клиенту, возвращаем в очередь");
-                    try { await Task.Delay(1000, ct).ConfigureAwait(false); } catch { }
-                    if (channel.IsOpen)
-                        channel.BasicNack(ea.DeliveryTag, multiple: false, requeue: true);
                 }
+
+                if (delivered)
+                {
+                    Settle(channel, ea.DeliveryTag, ack: true, requeue: false);
+                    return;
+                }
+
+                if (_opt.RedeliveryDelayMs > 0)
+                {
+                    try { await Task.Delay(_opt.RedeliveryDelayMs, ct).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { }
+                }
+                Settle(channel, ea.DeliveryTag, ack: false, requeue: true);
             };
 
             string tag = channel.BasicConsume(QueueName(chatId, recipientId), autoAck: false, consumer: consumer);
             return new Subscription(channel, tag);
+        }
+
+        private void Settle(IModel channel, ulong deliveryTag, bool ack, bool requeue)
+        {
+            try
+            {
+                if (!channel.IsOpen) return;
+                if (ack) channel.BasicAck(deliveryTag, multiple: false);
+                else channel.BasicNack(deliveryTag, multiple: false, requeue: requeue);
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug(ex, "Канал закрылся до подтверждения: фрагмент вернётся в очередь");
+            }
         }
 
         private static FragmentEnvelope Parse(BasicDeliverEventArgs ea)
@@ -155,14 +191,13 @@ namespace MyCryptoProject.Server.Messaging
                 ea.Body.ToArray());
         }
 
-        // двоичные заголовки AMQP приходят как byte[]
-        private static byte[] HeaderBytes(IDictionary<string, object> h, string name) =>
-            h.TryGetValue(name, out var v) && v is byte[] b ? b : Array.Empty<byte>();
-
         // строковые заголовки AMQP приходят как byte[] (UTF-8)
         private static string HeaderString(object v) =>
             v is byte[] b ? Encoding.UTF8.GetString(b) : v?.ToString()
             ?? throw new FormatException("Пустой заголовок");
+
+        private static byte[] HeaderBytes(IDictionary<string, object> h, string name) =>
+            h.TryGetValue(name, out var v) && v is byte[] b ? b : Array.Empty<byte>();
 
         public void Dispose()
         {

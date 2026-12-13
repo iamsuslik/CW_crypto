@@ -7,7 +7,8 @@ namespace MyCryptoProject.Server.Services
         NotFound,
         Forbidden,
         Conflict,
-        LimitReached
+        LimitReached,
+        Unavailable
     }
 
     public sealed record OpResult<T>(OpStatus Status, T Value, string Message)

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MyCryptoProject.Contracts.Chats;
 using MyCryptoProject.Core.Algorithms;
@@ -16,17 +17,22 @@ namespace MyCryptoProject.Server.Services
         private readonly IUserStore _users;
         private readonly TimeProvider _time;
         private readonly ChatOptions _opt;
+        private readonly IReadOnlyList<IChatLifecycleObserver> _observers;
+        private readonly ILogger<ChatService> _log;
 
         private static readonly DhGroup Group = DhGroup.Modp2048;
 
         public ChatService(IChatStore chats, IContactStore contacts, IUserStore users,
-            TimeProvider time, IOptions<ChatOptions> options)
+            TimeProvider time, IOptions<ChatOptions> options,
+            IEnumerable<IChatLifecycleObserver> observers = null, ILogger<ChatService> log = null)
         {
             _chats = chats;
             _contacts = contacts;
             _users = users;
             _time = time;
             _opt = options.Value;
+            _observers = observers?.ToList() ?? new List<IChatLifecycleObserver>();
+            _log = log;
         }
 
         private DateTime Now => _time.GetUtcNow().UtcDateTime;
@@ -60,7 +66,7 @@ namespace MyCryptoProject.Server.Services
 
             await MaintainAsync(ct);
 
-
+            //  Права и лимиты
             User peer = await _users.FindByLoginKeyAsync(peerKey, ct);
             if (peer == null)
                 return OpResult<ChatInfo>.Fail(OpStatus.NotFound, "Пользователь с таким логином не найден.");
@@ -71,6 +77,7 @@ namespace MyCryptoProject.Server.Services
             if (await _chats.CountOpenForUserAsync(userId, ct) >= _opt.MaxOpenChatsPerUser)
                 return OpResult<ChatInfo>.Fail(OpStatus.LimitReached, $"Достигнут предел открытых чатов ({_opt.MaxOpenChatsPerUser}).");
 
+            // проверка значения DH (степень по модулю p)
             if (!IsAcceptablePublicKey(request.PublicKey))
                 return OpResult<ChatInfo>.Fail(OpStatus.InvalidInput, "Недопустимое открытое значение Диффи-Хеллмана.");
 
@@ -133,7 +140,9 @@ namespace MyCryptoProject.Server.Services
             if (!await _chats.TryAcceptAsync(chatId, userId, (byte[])publicKey.Clone(), ct))
                 return OpResult<ChatInfo>.Fail(OpStatus.Conflict, "Приглашение уже принято или чат закрыт.");
 
-            return await ReloadAsync(chatId, ct);
+            OpResult<ChatInfo> accepted = await ReloadAsync(chatId, ct);
+            if (accepted.IsOk) await NotifyAsync(o => o.OnChatActivatedAsync(accepted.Value, ct));
+            return accepted;
         }
 
         public async Task<OpResult<ChatInfo>> RejectAsync(Guid userId, Guid chatId, CancellationToken ct = default)
@@ -150,7 +159,9 @@ namespace MyCryptoProject.Server.Services
             if (!await _chats.TryCloseAsync(chatId, Now, pendingOnly: true, ct))
                 return OpResult<ChatInfo>.Fail(OpStatus.Conflict, "Приглашение уже принято или чат закрыт.");
 
-            return await ReloadAsync(chatId, ct);
+            OpResult<ChatInfo> rejected = await ReloadAsync(chatId, ct);
+            if (rejected.IsOk) await NotifyAsync(o => o.OnChatClosedAsync(rejected.Value, ct));
+            return rejected;
         }
 
         public async Task<OpResult<ChatInfo>> CloseAsync(Guid userId, Guid chatId, CancellationToken ct = default)
@@ -159,10 +170,13 @@ namespace MyCryptoProject.Server.Services
             Chat chat = await LoadForParticipantAsync(chatId, userId, ct);
             if (chat == null) return NotFound();
 
+            bool closedNow = false;
             if (chat.State != ChatState.Closed)
-                await _chats.TryCloseAsync(chatId, Now, pendingOnly: false, ct);
+                closedNow = await _chats.TryCloseAsync(chatId, Now, pendingOnly: false, ct);
 
-            return await ReloadAsync(chatId, ct);
+            OpResult<ChatInfo> closed = await ReloadAsync(chatId, ct);
+            if (closedNow && closed.IsOk) await NotifyAsync(o => o.OnChatClosedAsync(closed.Value, ct));
+            return closed;
         }
 
 
@@ -177,7 +191,9 @@ namespace MyCryptoProject.Server.Services
             if (!await _chats.TrySetConnectedAsync(chatId, userId, true, ct))
                 return OpResult<ChatInfo>.Fail(OpStatus.Conflict, "Чат уже не активен.");
 
-            return await ReloadAsync(chatId, ct);
+            OpResult<ChatInfo> connected = await ReloadAsync(chatId, ct);
+            if (connected.IsOk) await NotifyAsync(o => o.OnParticipantConnectionChangedAsync(connected.Value, userId, true, ct));
+            return connected;
         }
 
         public async Task<OpResult<ChatInfo>> DisconnectAsync(Guid userId, Guid chatId, CancellationToken ct = default)
@@ -186,15 +202,32 @@ namespace MyCryptoProject.Server.Services
             Chat chat = await LoadForParticipantAsync(chatId, userId, ct);
             if (chat == null) return NotFound();
 
-            if (chat.State == ChatState.Active)
+            bool wasActive = chat.State == ChatState.Active;
+            if (wasActive)
                 await _chats.TrySetConnectedAsync(chatId, userId, false, ct);
 
-            return await ReloadAsync(chatId, ct);
+            OpResult<ChatInfo> disconnected = await ReloadAsync(chatId, ct);
+            if (wasActive && disconnected.IsOk)
+                await NotifyAsync(o => o.OnParticipantConnectionChangedAsync(disconnected.Value, userId, false, ct));
+            return disconnected;
         }
 
+        private async Task NotifyAsync(Func<IChatLifecycleObserver, Task> action)
+        {
+            foreach (IChatLifecycleObserver observer in _observers)
+            {
+                try { await action(observer); }
+                catch (Exception ex)
+                {
+                    _log?.LogWarning(ex, "Подписчик {Observer} не обработал событие чата", observer.GetType().Name);
+                }
+            }
+        }
 
         private static OpResult<ChatInfo> NotFound()
             => OpResult<ChatInfo>.Fail(OpStatus.NotFound, "Чат не найден.");
+
+
 
         private async Task<Chat> LoadForParticipantAsync(Guid chatId, Guid userId, CancellationToken ct)
         {
@@ -246,7 +279,7 @@ namespace MyCryptoProject.Server.Services
             return login;
         }
 
-        // Допустимое открытое значение: 2 ≤ y ≤ p−2 и y принадлежит подгруппе порядка q (y^q mod p = 1)
+
         private static bool IsAcceptablePublicKey(byte[] key)
         {
             var y = new BigInteger(key, isUnsigned: true, isBigEndian: true);

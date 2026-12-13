@@ -1,5 +1,6 @@
 using MyCryptoProject.Contracts;
 using MyCryptoProject.Contracts.Auth;
+using MyCryptoProject.Server.Messaging;
 using MyCryptoProject.Server.Security;
 using MyCryptoProject.Server.Services;
 
@@ -29,9 +30,11 @@ namespace MyCryptoProject.Server.Endpoints
                     : Error(result.Status, result.Message);
             });
 
-            group.MapPost("/logout", async (HttpContext http, AuthService auth, CancellationToken ct) =>
+            group.MapPost("/logout", async (HttpContext http, AuthService auth, FragmentDeliveryService delivery, CancellationToken ct) =>
             {
-                await auth.LogoutAsync(http.GetUser().SessionId, ct);
+                Guid sessionId = http.GetUser().SessionId;
+                await auth.LogoutAsync(sessionId, ct);
+                delivery.DetachSession(sessionId);
                 return Results.NoContent();
             }).RequireAuth();
 
