@@ -75,6 +75,19 @@ namespace MyCryptoProject.Core.KeyExchange
             return new DiffieHellman(group, x);
         }
 
+        public byte[] ExportPrivateKey() => ToFixedBytes(_x, Group.ByteLength);
+
+        public static DiffieHellman FromPrivateKey(DhGroup group, byte[] x)
+        {
+            if (group == null) throw new ArgumentNullException(nameof(group));
+            if (x == null) throw new ArgumentNullException(nameof(x));
+            if (x.Length != group.ByteLength)
+                throw new CryptographicException($"Закрытое значение должно занимать {group.ByteLength} байт, получено {x.Length}.");
+            var value = new BigInteger(x, isUnsigned: true, isBigEndian: true);
+            if (value < 2 || value >= group.Q) throw new CryptographicException("Закрытое значение вне допустимого диапазона.");
+            return new DiffieHellman(group, value);
+        }
+
         public byte[] GetPublicKeyBytes() => ToFixedBytes(PublicKey, Group.ByteLength);
 
         public static bool IsValidPublicKey(DhGroup group, BigInteger y)

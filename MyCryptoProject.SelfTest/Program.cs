@@ -396,6 +396,9 @@ MessagingChecks.Run(Check);
 await ChatChecks.RunAsync(Check);
 await FragmentChecks.RunAsync(Check);
 await FragmentChecks.RunRabbitAsync(Check);
+await ClientChecks.RunAsync(Check);
+await LocalChecks.RunAsync(Check);
+await ClientMessagingChecks.RunAsync(Check);
 
 Console.WriteLine($"\nPASSED: {passes}   FAILED: {fails}");
 return fails == 0 ? 0 : 1;

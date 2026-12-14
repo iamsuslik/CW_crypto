@@ -19,7 +19,7 @@ namespace MyCryptoProject.Server.Messaging
         {
             public readonly LinkedList<Item> Ready = new();
             public long ReadyBytes;
-
+            // Сколько фрагментов готово к выдаче
             public readonly SemaphoreSlim Signal = new(0);
             public readonly CancellationTokenSource Deleted = new();
         }
@@ -79,6 +79,7 @@ namespace MyCryptoProject.Server.Messaging
             }
         }
 
+        // Сколько фрагментов ждёт в очереди (для проверок). -1, если очереди нет
         public int ReadyCount(Guid chatId, Guid userId)
         {
             lock (_gate)
@@ -113,6 +114,8 @@ namespace MyCryptoProject.Server.Messaging
                 try { await q.Signal.WaitAsync(ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { return; }
 
+                if (ct.IsCancellationRequested) { q.Signal.Release(); return; }
+
                 Item item;
                 lock (_gate)
                 {
@@ -126,7 +129,7 @@ namespace MyCryptoProject.Server.Messaging
                 bool acknowledged = false;
                 try { acknowledged = await deliver(item.Envelope, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { }
-                catch (Exception) { /* как у RabbitMQ: исключение потребителя значит что не доставлено */ }
+                catch (Exception) { /* как у RabbitMQ */ }
 
                 if (acknowledged && !ct.IsCancellationRequested) continue;
 

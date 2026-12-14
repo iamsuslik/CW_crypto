@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Локальная база клиента (SQLite). Родной движок SQLite входит в пакет. -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Общие форматы запросов и ответов с сервером -->
+    <ProjectReference Include="..\MyCryptoProject.Contracts\MyCryptoProject.Contracts.csproj" />
+    <!-- Шифры, DH, фрагментация (понадобятся конвейерам отправки и приёма) -->
+    <ProjectReference Include="..\MyCryptoProject.Core\MyCryptoProject.Core.csproj" />
+  </ItemGroup>
+
+</Project>

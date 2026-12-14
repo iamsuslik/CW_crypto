@@ -15,6 +15,7 @@
     <ProjectReference Include="..\MyCryptoProject.Core\MyCryptoProject.Core.csproj" />
     <ProjectReference Include="..\MyCryptoProject.Contracts\MyCryptoProject.Contracts.csproj" />
     <ProjectReference Include="..\MyCryptoProject.Server\MyCryptoProject.Server.csproj" />
+    <ProjectReference Include="..\MyCryptoProject.ClientLogic\MyCryptoProject.ClientLogic.csproj" />
   </ItemGroup>
 
 </Project>
