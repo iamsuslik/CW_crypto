@@ -15,7 +15,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
     }
 
 
-    public sealed class ReceivePipeline : IAsyncDisposable
+    public sealed class ReceivePipeline : IFragmentHandler, IAsyncDisposable
     {
         private readonly ILocalStore _store;
         private readonly KeyStore _keys;
@@ -47,7 +47,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
             _time = timeProvider ?? TimeProvider.System;
         }
 
-
+        // запуск и восстановление
 
         public async Task StartAsync(CancellationToken ct = default)
         {
@@ -108,6 +108,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
             return n;
         }
 
+        // приём фрагмента
 
         public async Task<FragmentOutcome> OnFragmentAsync(IncomingFragment f, CancellationToken ct = default)
         {
@@ -117,7 +118,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
             try
             {
                 LocalChat chat = await _store.GetChatAsync(f.ChatId, ct).ConfigureAwait(false);
-                // Чата нет, закрыт, нет ключа, чужой отправитель - повторять бесполезно, подтверждаем и выбрасываем
+                // Чата нет, закрыт, нет ключа, чужой отправитель
                 if (chat == null || chat.State != LocalChatState.Active || chat.KeyBlob == null || chat.PeerId != f.SenderId)
                     return FragmentOutcome.Ack;
 
@@ -181,6 +182,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
             }
         }
 
+        // отмена и закрытие чата
 
         public async Task CancelReceiveAsync(Guid messageId, CancellationToken ct = default)
         {
@@ -198,6 +200,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
         }
 
 
+        // Чат закрыт (мной или собеседником)
         public Task OnChatClosedAsync(Guid chatId)
         {
             foreach (var kv in _chatOf)
@@ -210,7 +213,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
             return Task.CompletedTask;
         }
 
-        // расшифровка в фоне
+
 
         private async Task WorkerAsync(CancellationToken stop)
         {
@@ -244,7 +247,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
             {
                 LocalMessage row = await _store.GetMessageAsync(id).ConfigureAwait(false);
                 LocalChat chat = await _store.GetChatAsync(chatId).ConfigureAwait(false);
-                if (row == null || row.Status != MessageStatus.Decrypting) return;
+                if (row == null || row.Status != MessageStatus.Decrypting) return; // отменено или уже закрыто
                 if (chat == null || chat.State != LocalChatState.Active)
                 { await FailAsync(id, MessageStatus.Failed, "Чат закрыт: расшифровать нечем.").ConfigureAwait(false); return; }
 
@@ -289,7 +292,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
                         }
                         else
                         {
-                            string name = UserDataPaths.SafeFileName(h.FileName); // имя пришло от собеседника, ему доверять нельзя
+                            string name = UserDataPaths.SafeFileName(h.FileName); // нельзя доверять собеседнику
                             finalFile = _paths.FilePath(chatId, id, name);
                             Directory.CreateDirectory(Path.GetDirectoryName(finalFile)!);
                             await using (var dst = new FileStream(finalFile, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous))
@@ -313,7 +316,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
                     }
                 }
 
-                // Чат могли закрыть, пока шла расшифровка. тогда результат уже не нужен
+                // Чат могли закрыть, пока шла расшифровка -> рез не нужен
                 row.Status = MessageStatus.Received;
                 row.Error = null;
                 if (!await ActiveAndDecryptingAsync(chatId, id).ConfigureAwait(false))
@@ -325,7 +328,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
             }
             catch (OperationCanceledException) when (!stop.IsCancellationRequested)
             {
-                // отмена пользователем или закрытие чата. запись уже переведена в не получено
+                // отмена пользователем или закрытие чата
                 if (finalFile != null) TryDelete(finalFile);
                 finalFile = null;
             }
@@ -389,7 +392,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
             _queue.Writer.TryComplete();
             _stop.Cancel();
             try { await Task.WhenAll(_workers).ConfigureAwait(false); } catch { }
-            // Недообработанные собранные сообщения остаются на диске. при следующем запуске их подберёт Recover
+
             while (_queue.Reader.TryRead(out var item)) { /* файлы не удаляем */ }
             _stop.Dispose();
         }

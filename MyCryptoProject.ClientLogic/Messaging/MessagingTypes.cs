@@ -15,6 +15,7 @@ namespace MyCryptoProject.ClientLogic.Messaging
         public const string Disposed = "disposed";
     }
 
+
     public class MessagingResult
     {
         public string ErrorCode { get; init; }
@@ -41,11 +42,17 @@ namespace MyCryptoProject.ClientLogic.Messaging
 
     public readonly record struct MessageProgress(Guid ChatId, Guid MessageId, MessagePhase Phase, double Fraction);
 
+
     public sealed class MessageChangedEventArgs : EventArgs
     {
         public Guid ChatId { get; }
         public Guid MessageId { get; }
         public MessageChangedEventArgs(Guid chatId, Guid messageId) { ChatId = chatId; MessageId = messageId; }
+    }
+
+    public interface IFragmentHandler
+    {
+        Task<FragmentOutcome> OnFragmentAsync(IncomingFragment fragment, CancellationToken ct = default);
     }
 
     public sealed record IncomingFragment(

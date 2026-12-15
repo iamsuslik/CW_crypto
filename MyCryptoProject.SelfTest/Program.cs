@@ -399,6 +399,8 @@ await FragmentChecks.RunRabbitAsync(Check);
 await ClientChecks.RunAsync(Check);
 await LocalChecks.RunAsync(Check);
 await ClientMessagingChecks.RunAsync(Check);
+await ClientChatChecks.RunAsync(Check);
+await SignalRChecks.RunAsync(Check);
 
 Console.WriteLine($"\nPASSED: {passes}   FAILED: {fails}");
 return fails == 0 ? 0 : 1;

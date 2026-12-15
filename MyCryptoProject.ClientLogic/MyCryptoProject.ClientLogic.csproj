@@ -9,6 +9,8 @@
   <ItemGroup>
     <!-- Локальная база клиента (SQLite). Родной движок SQLite входит в пакет. -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.*" />
+    <!-- Постоянное соединение с сервером (приём фрагментов). Работает только с хабом сервера: /hubs/chat. -->
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="9.0.*" />
   </ItemGroup>
 
   <ItemGroup>
