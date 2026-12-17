@@ -1,0 +1,61 @@
+<Window x:Class="MyCryptoProject.Client.LoginWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Секретный чат — вход"
+        Width="420" Height="430"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize">
+    <Grid Margin="28,24,28,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="Секретный чат" FontSize="26" FontWeight="SemiBold" />
+        <TextBlock Grid.Row="1" Text="Вход и регистрация" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,18" />
+
+        <TextBlock Grid.Row="2" Text="Логин" />
+        <TextBox Grid.Row="3" x:Name="LoginBox"
+                 Text="{Binding Login, UpdateSourceTrigger=PropertyChanged}"
+                 IsEnabled="{Binding IsIdle}" />
+
+        <TextBlock Grid.Row="4" Text="Пароль" />
+        <PasswordBox Grid.Row="5" x:Name="PasswordInput"
+                     PasswordChanged="OnPasswordChanged"
+                     IsEnabled="{Binding IsIdle}" />
+
+        <StackPanel Grid.Row="6" Orientation="Horizontal" Margin="0,4,0,12">
+            <Button Content="Войти" Command="{Binding LoginCommand}" IsDefault="True" />
+            <Button Content="Зарегистрироваться" Command="{Binding RegisterCommand}" />
+            <Button Content="Отмена" Command="{Binding CancelCommand}"
+                    Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="7">
+            <ProgressBar Height="4" IsIndeterminate="True" Margin="0,0,0,8"
+                         Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" />
+            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsError}" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </StackPanel>
+
+        <TextBlock Grid.Row="8" Text="{Binding ServerText, StringFormat='Сервер: {0}'}"
+                   Foreground="{StaticResource MutedBrush}" FontSize="11" />
+    </Grid>
+</Window>

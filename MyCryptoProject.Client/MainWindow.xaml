@@ -1,12 +1,361 @@
-﻿<Window x:Class="MyCryptoProject.Client.MainWindow"
+<Window x:Class="MyCryptoProject.Client.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:MyCryptoProject.Client"
-        mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
-    <Grid>
+        Title="{Binding Title}"
+        Width="1000" Height="640" MinWidth="780" MinHeight="460"
+        WindowStartupLocation="CenterScreen"
+        xmlns:local="clr-namespace:MyCryptoProject.Client">
+    <Window.Resources>
+        <local:ImagePreviewConverter x:Key="ImagePreview" />
+        <SolidColorBrush x:Key="MineBubbleBrush" Color="#DCEBFF" />
+        <SolidColorBrush x:Key="TheirBubbleBrush" Color="#F0F0F0" />
+        <SolidColorBrush x:Key="FailedBubbleBrush" Color="#FDECEA" />
 
+        <!-- элементы ленты без выделения и рамок: это просто пузырьки -->
+        <Style x:Key="PlainItem" TargetType="ListBoxItem">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="MessageTemplate">
+            <Border Margin="8,4" Padding="10,6" CornerRadius="6" MaxWidth="520" MinWidth="140">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="HorizontalAlignment" Value="Left" />
+                        <Setter Property="Background" Value="{StaticResource TheirBubbleBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsMine}" Value="True">
+                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                <Setter Property="Background" Value="{StaticResource MineBubbleBrush}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsFailed}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource FailedBubbleBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <!-- текст: обычный текст, ничего не исполняется; выделять и копировать можно -->
+                    <TextBox Text="{Binding Text, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                             TextWrapping="Wrap" Padding="0" Margin="0"
+                             Visibility="{Binding IsText, Converter={StaticResource BoolToVisibility}}" />
+
+                    <!-- картинка: уменьшенная копия -->
+                    <Image Source="{Binding ImagePath, Converter={StaticResource ImagePreview}}" MaxWidth="320" MaxHeight="240"
+                           Stretch="Uniform" HorizontalAlignment="Left" Margin="0,0,0,4"
+                           Visibility="{Binding HasImage, Converter={StaticResource BoolToVisibility}}" />
+
+                    <!-- файл: карточка с именем и размером -->
+                    <Border BorderBrush="#BBBBBB" BorderThickness="1" Padding="8,6" Background="White" CornerRadius="4"
+                            Visibility="{Binding ShowFileCard, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <TextBlock Text="Файл" Foreground="{StaticResource MutedBrush}" FontSize="11" />
+                            <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding SizeText}" Foreground="{StaticResource MutedBrush}" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock FontSize="11" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                               Visibility="{Binding HasImage, Converter={StaticResource BoolToVisibility}}">
+                        <Run Text="{Binding FileName, Mode=OneWay}" /> <Run Text="{Binding SizeText, Mode=OneWay}" />
+                    </TextBlock>
+
+                    <Button Content="Сохранить как…" HorizontalAlignment="Left" Margin="0,6,0,0" Padding="10,3" MinWidth="0"
+                            Command="{Binding DataContext.Conversation.SaveFileCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            CommandParameter="{Binding}"
+                            Visibility="{Binding CanSave, Converter={StaticResource BoolToVisibility}}" />
+
+                    <!-- приём или расшифровка: полоса и отмена -->
+                    <StackPanel Margin="0,6,0,0" Visibility="{Binding ShowProgress, Converter={StaticResource BoolToVisibility}}">
+                        <ProgressBar Minimum="0" Maximum="1" Value="{Binding Progress, Mode=OneWay}" Height="8" />
+                        <DockPanel Margin="0,4,0,0">
+                            <Button DockPanel.Dock="Right" Content="Отмена" Padding="10,2" MinWidth="0" Margin="8,0,0,0"
+                                    Command="{Binding DataContext.Conversation.CancelReceiveCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                    CommandParameter="{Binding}"
+                                    Visibility="{Binding CanCancel, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBlock Text="{Binding ProgressText}" FontSize="12" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </StackPanel>
+
+                    <TextBlock Text="{Binding ErrorText}" Foreground="{StaticResource ErrorBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
+                               Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}" />
+                    <DockPanel Margin="0,4,0,0" LastChildFill="False">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" Foreground="{StaticResource MutedBrush}" FontSize="11" />
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding StatusText}" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,0,12,0" />
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- верхняя полоса: кто вошёл, есть ли связь, выход -->
+        <Border Grid.Row="0" Padding="16,10" BorderThickness="0,0,0,1" BorderBrush="#DDDDDD" Background="#F7F7F7">
+            <DockPanel LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="15">
+                    <Run Text="Вы вошли как" Foreground="{StaticResource MutedBrush}" />
+                    <Run Text="{Binding UserLogin, Mode=OneWay}" FontWeight="SemiBold" />
+                </TextBlock>
+                <Button DockPanel.Dock="Right" Content="Выйти" Margin="0" Command="{Binding LogoutCommand}" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,16,0" VerticalAlignment="Center">
+                    <Ellipse Width="10" Height="10" Margin="0,0,6,0">
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                                <Setter Property="Fill" Value="{StaticResource OfflineBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsOnline}" Value="True">
+                                        <Setter Property="Fill" Value="{StaticResource OnlineBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
+                    <TextBlock Text="{Binding ConnectionText}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="360" />
+                <ColumnDefinition Width="1" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- ЛЕВАЯ ЧАСТЬ: приглашения, чаты, контакты -->
+            <DockPanel Grid.Column="0" DataContext="{Binding Chats}" Margin="12">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                    <Button Content="Новый чат" Command="{Binding NewChatCommand}" />
+                    <Button Content="Обновить" Command="{Binding RefreshCommand}" MinWidth="80" />
+                </StackPanel>
+
+                <!-- входящие приглашения: показываются, только когда они есть -->
+                <Border DockPanel.Dock="Top" Margin="0,0,0,10" Padding="8" Background="#FFF8E1" BorderBrush="#FFE082" BorderThickness="1"
+                        Visibility="{Binding HasInvitations, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <TextBlock Text="Приглашения" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <ItemsControl ItemsSource="{Binding Invitations}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,0,0,8">
+                                        <TextBlock Text="{Binding FromLogin}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Details}" Foreground="{StaticResource MutedBrush}" FontSize="12" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                            <Button Content="Принять" MinWidth="80"
+                                                    Command="{Binding DataContext.AcceptCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Content="Отклонить" MinWidth="80"
+                                                    Command="{Binding DataContext.RejectCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    CommandParameter="{Binding}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <TabControl>
+                    <TabItem Header="Чаты">
+                        <Grid>
+                            <ListBox ItemsSource="{Binding Chats}" SelectedItem="{Binding SelectedChat, Mode=TwoWay}"
+                                     HorizontalContentAlignment="Stretch" BorderThickness="0">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="2,4">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding StateText}" Foreground="{StaticResource MutedBrush}" FontSize="12" />
+                                                <TextBlock Text="{Binding PeerLogin}" FontWeight="SemiBold" />
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding Details}" Foreground="{StaticResource MutedBrush}" FontSize="12" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock Text="Чатов пока нет.&#10;Нажмите «Новый чат»." TextAlignment="Center" Foreground="{StaticResource MutedBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding HasNoChats, Converter={StaticResource BoolToVisibility}}" />
+                        </Grid>
+                    </TabItem>
+
+                    <TabItem Header="Контакты">
+                        <DockPanel Margin="0,8,0,0">
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <Button DockPanel.Dock="Right" Content="Добавить" Margin="8,0,0,0" MinWidth="80" Command="{Binding AddContactCommand}" />
+                                <TextBox Text="{Binding NewContactLogin, UpdateSourceTrigger=PropertyChanged}" Margin="0" />
+                            </DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="Введите логин пользователя и нажмите «Добавить»." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,8" />
+                            <Grid>
+                                <ListBox ItemsSource="{Binding Contacts}" HorizontalContentAlignment="Stretch" BorderThickness="0">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="2,3">
+                                                <Button DockPanel.Dock="Right" Content="Удалить" Margin="8,0,0,0" MinWidth="70"
+                                                        Command="{Binding DataContext.RemoveContactCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                        CommandParameter="{Binding}" />
+                                                <TextBlock Text="{Binding Login}" VerticalAlignment="Center" />
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Text="Контактов пока нет." Foreground="{StaticResource MutedBrush}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding HasNoContacts, Converter={StaticResource BoolToVisibility}}" />
+                            </Grid>
+                        </DockPanel>
+                    </TabItem>
+                </TabControl>
+            </DockPanel>
+
+            <Border Grid.Column="1" Background="#DDDDDD" />
+
+            <!-- ПРАВАЯ ЧАСТЬ: выбранный чат и переписка -->
+            <Grid Grid.Column="2" DataContext="{Binding Chats}">
+                <TextBlock Text="Выберите чат слева или создайте новый." Foreground="{StaticResource MutedBrush}" FontSize="15"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Visibility="{Binding NoSelection, Converter={StaticResource BoolToVisibility}}" />
+
+                <Grid Visibility="{Binding HasSelection, Converter={StaticResource BoolToVisibility}}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- шапка: собеседник, параметры, отпечаток, подключение -->
+                    <Border Grid.Row="0" Padding="16,10" BorderThickness="0,0,0,1" BorderBrush="#DDDDDD">
+                        <StackPanel>
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding SelectedChat.StateText}" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding SelectedChat.PeerLogin}" FontSize="20" FontWeight="SemiBold" />
+                            </DockPanel>
+                            <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12">
+                                <Run Text="{Binding SelectedChat.Details, Mode=OneWay}" /> · <Run Text="{Binding SelectedChat.ConnectionText, Mode=OneWay}" />
+                            </TextBlock>
+                            <DockPanel Margin="0,6,0,0">
+                                <TextBlock DockPanel.Dock="Left" Text="Отпечаток ключа:" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="12" />
+                                <TextBox Text="{Binding FingerprintText, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" FontSize="13" Margin="0" Padding="4,2"
+                                         ToolTip="Зачитайте отпечаток собеседнику по телефону или при встрече. Если у вас одинаковый отпечаток, ключи не подменены." />
+                            </DockPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <Button Content="Подключиться" Command="{Binding ConnectCommand}" MinWidth="110" />
+                                <Button Content="Отключиться" Command="{Binding DisconnectCommand}" MinWidth="110" />
+                                <Button Content="Закрыть чат" Command="{Binding CloseChatCommand}" MinWidth="110" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- лента сообщений -->
+                    <ListBox x:Name="MessageList" Grid.Row="1" ItemsSource="{Binding Conversation.Items}"
+                             ItemContainerStyle="{StaticResource PlainItem}" ItemTemplate="{StaticResource MessageTemplate}"
+                             BorderThickness="0" Background="White" HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+
+                    <!-- ввод -->
+                    <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#DDDDDD" Padding="16,10" Background="#FAFAFA"
+                            DataContext="{Binding Conversation}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding ReadOnlyText}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                                       Visibility="{Binding IsReadOnly, Converter={StaticResource BoolToVisibility}}" />
+
+                            <StackPanel Visibility="{Binding CanWrite, Converter={StaticResource BoolToVisibility}}">
+                                <!-- выбранный файл -->
+                                <Border Background="White" BorderBrush="#CCCCCC" BorderThickness="1" Padding="8,4" Margin="0,0,0,6"
+                                        Visibility="{Binding HasAttachment, Converter={StaticResource BoolToVisibility}}">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="Убрать" Command="{Binding ClearAttachmentCommand}" MinWidth="70" Margin="8,0,0,0" Padding="8,2" />
+                                        <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                            <Run Text="Файл:" Foreground="{StaticResource MutedBrush}" />
+                                            <Run Text="{Binding AttachmentName, Mode=OneWay}" FontWeight="SemiBold" />
+                                            <Run Text="{Binding AttachmentSize, Mode=OneWay}" Foreground="{StaticResource MutedBrush}" />
+                                        </TextBlock>
+                                    </DockPanel>
+                                </Border>
+
+                                <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsTextEnabled}"
+                                         AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" MaxHeight="130"
+                                         VerticalScrollBarVisibility="Auto" Margin="0,0,0,8" />
+
+                                <!-- IV: виден только для режимов, где он нужен -->
+                                <DockPanel Margin="0,0,0,6" Visibility="{Binding NeedsIv, Converter={StaticResource BoolToVisibility}}">
+                                    <Button DockPanel.Dock="Right" Content="Сгенерировать IV" Command="{Binding GenerateIvCommand}" MinWidth="130" Margin="8,0,0,0" Padding="8,3" />
+                                    <TextBlock DockPanel.Dock="Left" Text="IV:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBox Text="{Binding IvText, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" Margin="0" Padding="4,2"
+                                             ToolTip="Появится при шифровании. Для каждого сообщения создаётся новый." />
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,6" Visibility="{Binding NeedsDelta, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock DockPanel.Dock="Left" Text="Δ: " VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBox Text="{Binding DeltaText, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" Margin="0" Padding="4,2" />
+                                </DockPanel>
+
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button DockPanel.Dock="Left" Content="Файл…" Command="{Binding PickFileCommand}" MinWidth="80" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Content="Зашифровать" Command="{Binding EncryptCommand}" MinWidth="110" />
+                                        <Button Content="Отправить" Command="{Binding SendCommand}" MinWidth="110" Margin="0" />
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <!-- ход шифрования -->
+                                <DockPanel Margin="0,4,0,0" Visibility="{Binding IsEncrypting, Converter={StaticResource BoolToVisibility}}">
+                                    <Button DockPanel.Dock="Right" Content="Отмена" Command="{Binding CancelEncryptCommand}" MinWidth="70" Margin="8,0,0,0" Padding="8,2" />
+                                    <TextBlock DockPanel.Dock="Left" Text="{Binding EncryptProgressText}" Width="120" VerticalAlignment="Center" FontSize="12" />
+                                    <ProgressBar Minimum="0" Maximum="1" Value="{Binding EncryptProgress, Mode=OneWay}" Height="10" />
+                                </DockPanel>
+                                <!-- ход отправки -->
+                                <DockPanel Margin="0,4,0,0" Visibility="{Binding IsSending, Converter={StaticResource BoolToVisibility}}">
+                                    <Button DockPanel.Dock="Right" Content="Отмена" Command="{Binding CancelSendCommand}" MinWidth="70" Margin="8,0,0,0" Padding="8,2" />
+                                    <TextBlock DockPanel.Dock="Left" Text="{Binding SendProgressText}" Width="120" VerticalAlignment="Center" FontSize="12" />
+                                    <ProgressBar Minimum="0" Maximum="1" Value="{Binding SendProgress, Mode=OneWay}" Height="10" />
+                                </DockPanel>
+
+                            </StackPanel>
+                            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Margin="0,6,0,0" FontSize="12">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsError}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- нижняя полоса состояния -->
+        <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#DDDDDD" Padding="16,6" Background="#F7F7F7">
+            <StackPanel>
+                <TextBlock Text="{Binding Chats.StatusText}" TextWrapping="Wrap">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Chats.IsError}" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource ErrorBrush}" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

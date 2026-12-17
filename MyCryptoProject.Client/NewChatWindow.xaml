@@ -1,0 +1,50 @@
+<Window x:Class="MyCryptoProject.Client.NewChatWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Новый чат"
+        Width="420" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize" ShowInTaskbar="False">
+    <StackPanel Margin="24,20,24,16">
+        <TextBlock Text="Секретный чат" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" />
+
+        <TextBlock Text="Собеседник (из ваших контактов)" />
+        <ComboBox ItemsSource="{Binding Contacts}" DisplayMemberPath="Login" SelectedItem="{Binding SelectedContact}"
+                  IsEnabled="{Binding IsIdle}" Margin="0,2,0,10" Padding="6,4" />
+        <TextBlock Text="В списке никого нет. Сначала добавьте контакт на вкладке «Контакты»." Foreground="{StaticResource ErrorBrush}"
+                   TextWrapping="Wrap" Margin="0,0,0,10"
+                   Visibility="{Binding HasNoContacts, Converter={StaticResource BoolToVisibility}}" />
+
+        <TextBlock Text="Алгоритм шифрования" />
+        <ComboBox ItemsSource="{Binding Algorithms}" DisplayMemberPath="Name" SelectedItem="{Binding SelectedAlgorithm}"
+                  IsEnabled="{Binding IsIdle}" Margin="0,2,0,10" Padding="6,4" />
+
+        <TextBlock Text="Режим шифрования" />
+        <ComboBox ItemsSource="{Binding Modes}" DisplayMemberPath="Name" SelectedItem="{Binding SelectedMode}"
+                  IsEnabled="{Binding IsIdle}" Margin="0,2,0,10" Padding="6,4" />
+
+        <TextBlock Text="Набивка (дополнение последнего блока)" />
+        <ComboBox ItemsSource="{Binding Paddings}" DisplayMemberPath="Name" SelectedItem="{Binding SelectedPadding}"
+                  IsEnabled="{Binding IsIdle}" Margin="0,2,0,12" Padding="6,4" />
+
+        <ProgressBar Height="4" IsIndeterminate="True" Margin="0,0,0,8"
+                     Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" />
+        <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Margin="0,0,0,10">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsError}" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Создать" Command="{Binding CreateCommand}" IsDefault="True" />
+            <Button Content="Отмена" Command="{Binding CancelCommand}" Margin="0" />
+        </StackPanel>
+    </StackPanel>
+</Window>

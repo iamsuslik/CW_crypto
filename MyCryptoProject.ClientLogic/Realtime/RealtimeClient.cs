@@ -11,7 +11,7 @@ namespace MyCryptoProject.ClientLogic.Realtime
 
     public sealed class RealtimeOptions
     {
-        
+
         public TimeSpan[] RetryDelays { get; set; } =
         {
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(15)
@@ -42,6 +42,7 @@ namespace MyCryptoProject.ClientLogic.Realtime
         private Task _connectTask;
         private RealtimeState _state = RealtimeState.Disconnected;
         private bool _started, _stopping, _disposed;
+        private TaskCompletionSource _stopDone;
 
         public event EventHandler<RealtimeState> StateChanged;
 
@@ -168,23 +169,39 @@ namespace MyCryptoProject.ClientLogic.Realtime
 
         public async Task StopAsync()
         {
-            Task loop; HubConnection connection; CancellationTokenSource cts;
+            Task loop = null; HubConnection connection = null; CancellationTokenSource cts = null;
+            TaskCompletionSource done = null; Task alreadyRunning = null;
             lock (_lock)
             {
-                if (!_started) return;
-                _stopping = true; _started = false;
-                loop = _connectTask; connection = _connection; cts = _cts;
-                _connectTask = null; _connection = null; _cts = null;
+                if (_started)
+                {
+                    _stopping = true; _started = false;
+                    _stopDone = done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    loop = _connectTask; connection = _connection; cts = _cts;
+                    _connectTask = null; _connection = null; _cts = null;
+                }
+                else alreadyRunning = _stopDone?.Task;
             }
-            try { cts.Cancel(); } catch { }
-            if (loop != null) { try { await loop.ConfigureAwait(false); } catch { } }
-            if (connection != null)
+
+            if (done == null)
             {
-                try { await connection.StopAsync().ConfigureAwait(false); } catch { }
-                await SafeDisposeAsync(connection).ConfigureAwait(false);
+                if (alreadyRunning != null) { try { await alreadyRunning.ConfigureAwait(false); } catch { } }
+                return;
             }
-            cts.Dispose();
-            SetState(RealtimeState.Disconnected);
+
+            try
+            {
+                try { cts.Cancel(); } catch { }
+                if (loop != null) { try { await loop.ConfigureAwait(false); } catch { } }
+                if (connection != null)
+                {
+                    try { await connection.StopAsync().ConfigureAwait(false); } catch { }
+                    await SafeDisposeAsync(connection).ConfigureAwait(false);
+                }
+                cts.Dispose();
+                SetState(RealtimeState.Disconnected);
+            }
+            finally { done.TrySetResult(); }
         }
 
 

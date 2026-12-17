@@ -1,6 +1,21 @@
+// Проверки на НАСТОЯЩЕМ RabbitMQ. Без брокера они пропускаются (код не падает и не считается проваленным).
+//
+// Запуск:
+//   docker run -d --name rmq -p 5672:5672 -p 15672:15672 rabbitmq:4-management
+//   set RABBITMQ_TEST=1                (PowerShell: $env:RABBITMQ_TEST = "1")
+//   dotnet run --project MyCryptoProject.SelfTest
+// Необязательно: RABBITMQ_HOST, RABBITMQ_PORT, RABBITMQ_USER, RABBITMQ_PASS (по умолчанию localhost:5672, guest/guest).
+//
+// В Program.cs: await FragmentChecks.RunRabbitAsync(Check);
+//
+// Часть проверок повторяет проверки брокера в памяти (там же договор), поэтому один и тот же договор доказан на двух реализациях.
+// Пакет RabbitMQ.Client приходит в SelfTest транзитивно через ссылку на проект Server.
+
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -16,7 +31,6 @@ using MyCryptoProject.Server.Data.InMemory;
 using MyCryptoProject.Server.Messaging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
-using Microsoft.AspNetCore.Hosting;
 
 public static partial class FragmentChecks
 {
@@ -37,8 +51,12 @@ public static partial class FragmentChecks
         await Guard("connection", () => RabbitReachable(check));
         await Guard("broker", () => RabbitBrokerChecks(check));
         await Guard("end to end", () => RabbitEndToEndChecks(check));
+        await Guard("quorum queues", () => RabbitQuorumChecks(check));
     }
 
+    // ------------------------------------------------------------------
+    // Помощники
+    // ------------------------------------------------------------------
     private static BrokerOptions RabbitOptions(Action<BrokerOptions> tweak = null) => Fast(o =>
     {
         o.Provider = "RabbitMq";
@@ -51,6 +69,11 @@ public static partial class FragmentChecks
 
     private static RabbitMqBroker NewRabbit(BrokerOptions o) => new(Options.Create(o), NullLogger<RabbitMqBroker>.Instance);
 
+    /// <summary>
+    /// Состояние очереди глазами самого брокера: (готовых сообщений, потребителей). (-1,-1), если очереди нет.
+    /// Готовые = ещё не выданные и не ожидающие подтверждения (как ReadyCount у брокера в памяти).
+    /// Пассивное объявление при отсутствии очереди закрывает канал, поэтому на каждый вызов берётся новое подключение.
+    /// </summary>
     private static (int Ready, int Consumers) RabbitQueue(BrokerOptions o, Guid chat, Guid user)
     {
         var factory = new ConnectionFactory { HostName = o.HostName, Port = o.Port, UserName = o.UserName, Password = o.Password, VirtualHost = o.VirtualHost };
@@ -78,11 +101,53 @@ public static partial class FragmentChecks
         catch (Exception ex)
         {
             check("rabbitmq: the broker is reachable (" + ex.GetType().Name + ": " + ex.Message + ")", false);
-            throw;
+            throw;   // остальные проверки без брокера бессмысленны
         }
         return Task.CompletedTask;
     }
 
+    // ------------------------------------------------------------------
+    // Реплицируемые очереди (quorum). На одном узле копия одна (QuorumReplicas = 1), но тип очереди, подтверждения,
+    // повторная выдача и несовместимость типов проверяются те же, что в кластере из трёх узлов.
+    // ------------------------------------------------------------------
+    private static async Task RabbitQuorumChecks(Action<string, bool> check)
+    {
+        Guid alice = Guid.NewGuid(), bob = Guid.NewGuid(), chat = Guid.NewGuid();
+        var o = RabbitOptions(x => { x.QueueType = "quorum"; x.QuorumReplicas = 1; });
+        using (var b = NewRabbit(o))
+        {
+            b.EnsureChatQueues(chat, new[] { alice, bob });
+            check("rabbitmq quorum: queues are created", Ready(o, chat, bob) == 0);
+            var sent = new FragmentEnvelope(chat, Guid.NewGuid(), alice, 2, 5, 1, Rnd(16, 1), Rnd(16, 2), Rnd(65536, 3));
+            check("rabbitmq quorum: publish -> Accepted (publisher confirm from a quorum queue)", b.Publish(sent, bob) == PublishResult.Accepted);
+            check("rabbitmq quorum: the message is in the recipient's queue", await Eventually(() => Ready(o, chat, bob) == 1));
+
+            int calls = 0; FragmentEnvelope got = null;
+            using var sub = b.Subscribe(chat, bob, (f, ct) => { calls++; if (calls == 1) return Task.FromResult(false); got = f; return Task.FromResult(true); }, CancellationToken.None);
+            check("rabbitmq quorum: without acknowledgement the fragment is delivered again", await Eventually(() => got != null && calls >= 2));
+            check("rabbitmq quorum: the body survives redelivery byte for byte", got != null && Same(got.Payload, sent.Payload) && got.Index == 2 && got.Total == 5);
+            check("rabbitmq quorum: after the acknowledgement nothing is left (no storage after handover)", await Eventually(() => Ready(o, chat, bob) == 0));
+            sub.Dispose();
+        }
+
+        // Тип очереди после создания менять нельзя: брокер отвечает PRECONDITION_FAILED. Поэтому переход classic <-> quorum
+        // делается на пустых (удалённых или истёкших) очередях, а не «на лету».
+        bool refused = false;
+        try
+        {
+            using var classic = NewRabbit(RabbitOptions());
+            classic.EnsureChatQueues(chat, new[] { bob });
+        }
+        catch (OperationInterruptedException) { refused = true; }
+        check("rabbitmq quorum: redeclaring the same queue as classic is refused by the broker", refused);
+
+        using (var b = NewRabbit(o)) b.DeleteChatQueues(chat, new[] { alice, bob });
+        check("rabbitmq quorum: queues are deleted", Ready(o, chat, bob) == -1);
+    }
+
+    // ------------------------------------------------------------------
+    // Договор брокера на RabbitMQ
+    // ------------------------------------------------------------------
     private static async Task RabbitBrokerChecks(Action<string, bool> check)
     {
         Guid alice = Guid.NewGuid(), bob = Guid.NewGuid();
@@ -90,7 +155,7 @@ public static partial class FragmentChecks
         Guid NewChat() { var id = Guid.NewGuid(); used.Add(id); return id; }
         var cleanup = RabbitOptions();
 
-        // очереди и публикация
+        // --- очереди и публикация
         {
             var o = RabbitOptions();
             using var b = NewRabbit(o);
@@ -119,6 +184,7 @@ public static partial class FragmentChecks
             check("rabbitmq: another chat's queue is untouched", Ready(o, other, bob) == 0);
         }
 
+        // --- заголовки и тело доезжают без искажений (в том числе полноразмерный фрагмент 256 КиБ)
         {
             var o = RabbitOptions();
             using var b = NewRabbit(o);
@@ -135,7 +201,7 @@ public static partial class FragmentChecks
             check("rabbitmq: version, IV and delta survive the trip", got != null && got.Version == 1 && Same(got.Iv, sent.Iv) && Same(got.Delta, sent.Delta));
             check("rabbitmq: the body is byte-for-byte identical", got != null && Same(got.Payload, sent.Payload));
             check("rabbitmq: after the acknowledgement nothing is left", await Eventually(() => Ready(o, chat, bob) == 0));
-            sub.Dispose();
+            sub.Dispose();   // иначе первый потребитель на той же очереди заберёт следующее сообщение себе
 
             var empty = new FragmentEnvelope(chat, Guid.NewGuid(), alice, 0, 1, 1, Array.Empty<byte>(), Array.Empty<byte>(), new byte[] { 1 });
             FragmentEnvelope got2 = null;
@@ -144,7 +210,7 @@ public static partial class FragmentChecks
             check("rabbitmq: empty IV and delta (ECB) arrive as empty arrays, not null", await Eventually(() => got2 != null) && got2.Iv != null && got2.Iv.Length == 0 && got2.Delta.Length == 0);
         }
 
-        // порядок и подтверждение
+        // --- порядок и подтверждение
         {
             var o = RabbitOptions(x => x.PrefetchCount = 1);
             using var b = NewRabbit(o);
@@ -161,8 +227,7 @@ public static partial class FragmentChecks
             check("rabbitmq: nothing is delivered twice after the acknowledgement", seen.Count == 5);
         }
 
-        // отказ и исключение
-        // фрагмент возвращается, не пропадает
+        // --- отказ и исключение: фрагмент возвращается, а не пропадает
         {
             var o = RabbitOptions(x => x.PrefetchCount = 1);
             using var b = NewRabbit(o);
@@ -195,11 +260,13 @@ public static partial class FragmentChecks
                 ok.Add(f.Index);
                 return Task.FromResult(true);
             }, CancellationToken.None);
+            // при prefetch > 1 брокер может выдать 1 и 2 раньше повторного 0: порядок после сбоя НЕ гарантирован, клиент собирает по Index
             check("rabbitmq: after an exception every fragment still arrives exactly once (order may differ with prefetch > 1)",
                 await Eventually(() => ok.Count == 5, 8000) && ok.OrderBy(x => x).SequenceEqual(new[] { 0, 1, 2, 3, 4 }));
             check("rabbitmq: and the queue ends up empty", await Eventually(() => Ready(o, chat, bob) == 0));
         }
 
+        // --- отключение потребителя возвращает неподтверждённое
         {
             var o = RabbitOptions();
             using var b = NewRabbit(o);
@@ -213,7 +280,7 @@ public static partial class FragmentChecks
             check("rabbitmq: a message in flight is not counted as ready", await Eventually(() => Ready(o, chat, bob) == 0));
             sub.Dispose();
             check("rabbitmq: closing the consumer's channel returns the unacknowledged message", await Eventually(() => Ready(o, chat, bob) == 1));
-            release.SetResult(true);
+            release.SetResult(true);   // «подтверждение» приходит уже после закрытия канала
             await Never(() => Ready(o, chat, bob) != 1, 300);
             check("rabbitmq: a late acknowledgement after closing does not throw and does not delete the message", Ready(o, chat, bob) == 1);
 
@@ -222,6 +289,7 @@ public static partial class FragmentChecks
             check("rabbitmq: a new consumer receives the returned message", await Eventually(() => got.Count == 1 && got.TryPeek(out int v) && v == 3));
         }
 
+        // --- подписка без предварительного объявления; удаление очереди под потребителем
         {
             var o = RabbitOptions();
             using var b = NewRabbit(o);
@@ -235,6 +303,7 @@ public static partial class FragmentChecks
             check("rabbitmq: publishing there afterwards -> QueueMissing", b.Publish(Env(chat, alice, 0, 1, new byte[4]), bob) == PublishResult.QueueMissing && calls == 0);
         }
 
+        // --- предел размера очереди (reject-publish)
         {
             var o = RabbitOptions(x => x.MaxQueueBytes = 4096);
             using var b = NewRabbit(o);
@@ -253,7 +322,7 @@ public static partial class FragmentChecks
             check("rabbitmq: after the recipient reads, the queue accepts again", b.Publish(Env(chat, alice, 0, 1, new byte[3000]), bob) == PublishResult.Accepted);
         }
 
-        // срок жизни сообщения
+        // --- срок жизни сообщения
         {
             var o = RabbitOptions(x => x.MessageTtlMs = 1000);
             using var b = NewRabbit(o);
@@ -264,7 +333,7 @@ public static partial class FragmentChecks
             check("rabbitmq: an unclaimed message expires by itself (x-message-ttl)", await Eventually(() => Ready(o, chat, bob) == 0, 8000));
         }
 
-        // много сообщений
+        // --- много сообщений
         {
             var o = RabbitOptions();
             using var b = NewRabbit(o);
@@ -280,12 +349,15 @@ public static partial class FragmentChecks
             check("rabbitmq: nothing remains", await Eventually(() => Ready(o, chat, bob) == 0));
         }
 
-        // уборка
+        // --- уборка (на случай, если какая-то проверка оборвалась раньше удаления)
         using (var b = NewRabbit(cleanup))
             foreach (Guid chat in used)
                 try { b.DeleteChatQueues(chat, new[] { alice, bob }); } catch { }
     }
 
+    // ------------------------------------------------------------------
+    // Весь сервер на настоящем RabbitMQ: HTTP + хаб + брокер
+    // ------------------------------------------------------------------
     private static async Task RabbitEndToEndChecks(Action<string, bool> check)
     {
         var o = RabbitOptions();
@@ -302,7 +374,7 @@ public static partial class FragmentChecks
             b.Configuration["Broker:Password"] = o.Password;
             b.Configuration["Broker:RedeliveryDelayMs"] = "20";
             b.Services.AddInMemoryPersistence();
-            b.Services.AddFragmentBroker(b.Configuration);
+            b.Services.AddFragmentBroker(b.Configuration);   // как в Program.cs; без этого ServerHost подставит брокер в памяти
         });
         await app.StartAsync();
         try
@@ -342,7 +414,7 @@ public static partial class FragmentChecks
             await Send(HttpMethod.Post, chatUrl + "/connect", alice);
             await Send(HttpMethod.Post, chatUrl + "/connect", bob);
 
-            // Боб не в сети - фрагменты ждут в RabbitMQ
+            // Боб не в сети: фрагменты ждут в RabbitMQ
             var message = Guid.NewGuid();
             var payloads = new[] { Rnd(5000, 41), Rnd(262144, 42), Rnd(77, 43) };
             for (int i = 0; i < 3; i++)
@@ -353,7 +425,7 @@ public static partial class FragmentChecks
             check("rabbitmq e2e: three fragments wait in the recipient's queue", await Eventually(() => RabbitQueue(o, chat.ChatId, bobId).Ready == 3));
             check("rabbitmq e2e: the sender's own queue stays empty", RabbitQueue(o, chat.ChatId, aliceId).Ready == 0);
 
-            // Боб подключается - фрагменты приходят по хабу и подтверждаются
+            // Боб подключается: фрагменты приходят по хабу и подтверждаются
             await using (var hub = await RawHub.ConnectAsync(baseUri, bob))
             {
                 var got = new List<FragmentPush>();
