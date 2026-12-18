@@ -60,6 +60,17 @@ namespace MyCryptoProject.ClientLogic.Api
         public async Task<ApiResult> RemoveContactAsync(Guid userId, CancellationToken ct = default)
             => await SendAsync<Empty>(HttpMethod.Delete, $"contacts/{userId}", null, authorized: true, ct).ConfigureAwait(false);
 
+        // заявки в контакты
+
+        public Task<ApiResult<List<ContactRequestInfo>>> GetContactRequestsAsync(CancellationToken ct = default)
+            => SendAsync<List<ContactRequestInfo>>(HttpMethod.Get, "contacts/requests", null, authorized: true, ct);
+
+        public Task<ApiResult<ContactInfo>> AcceptContactRequestAsync(Guid userId, CancellationToken ct = default)
+            => SendAsync<ContactInfo>(HttpMethod.Post, $"contacts/requests/{userId}/accept", null, authorized: true, ct);
+
+        public async Task<ApiResult> RejectContactRequestAsync(Guid userId, CancellationToken ct = default)
+            => await SendAsync<Empty>(HttpMethod.Post, $"contacts/requests/{userId}/reject", null, authorized: true, ct).ConfigureAwait(false);
+
         // чаты
 
         public Task<ApiResult<List<ChatInfo>>> GetChatsAsync(CancellationToken ct = default)

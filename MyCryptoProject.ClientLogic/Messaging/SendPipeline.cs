@@ -243,6 +243,12 @@ namespace MyCryptoProject.ClientLogic.Messaging
                     foreach (Fragment f in Fragmenter.Split(cipher, m.CiphertextLength, m.MessageId, m.Params, _opt.Fragmentation))
                     {
                         await gate.WaitAsync(linked.Token).ConfigureAwait(false);
+                        
+                        if (linked.IsCancellationRequested)
+                        {
+                            gate.Release();
+                            break;
+                        }
                         Fragment fragment = f;
                         tasks.Add(Task.Run(() => UploadOneAsync(fragment)));
                     }

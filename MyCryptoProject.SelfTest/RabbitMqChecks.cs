@@ -1,16 +1,3 @@
-// Проверки на НАСТОЯЩЕМ RabbitMQ. Без брокера они пропускаются (код не падает и не считается проваленным).
-//
-// Запуск:
-//   docker run -d --name rmq -p 5672:5672 -p 15672:15672 rabbitmq:4-management
-//   set RABBITMQ_TEST=1                (PowerShell: $env:RABBITMQ_TEST = "1")
-//   dotnet run --project MyCryptoProject.SelfTest
-// Необязательно: RABBITMQ_HOST, RABBITMQ_PORT, RABBITMQ_USER, RABBITMQ_PASS (по умолчанию localhost:5672, guest/guest).
-//
-// В Program.cs: await FragmentChecks.RunRabbitAsync(Check);
-//
-// Часть проверок повторяет проверки брокера в памяти (там же договор), поэтому один и тот же договор доказан на двух реализациях.
-// Пакет RabbitMQ.Client приходит в SelfTest транзитивно через ссылку на проект Server.
-
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
@@ -403,6 +390,7 @@ public static partial class FragmentChecks
             var (aliceId, alice) = await Join(aliceName);
             var (bobId, bob) = await Join(bobName);
             await Send(HttpMethod.Post, "/contacts", alice, new AddContactRequest(bobName));
+            await Send(HttpMethod.Post, $"/contacts/requests/{aliceId}/accept", bob);
             var chat = await (await Send(HttpMethod.Post, "/chats", alice,
                 new CreateChatRequest(bobName, "Twofish", "CBC", "PKCS7", "modp2048", DhKey))).Content.ReadFromJsonAsync<ChatInfo>();
             string chatUrl = "/chats/" + chat.ChatId;

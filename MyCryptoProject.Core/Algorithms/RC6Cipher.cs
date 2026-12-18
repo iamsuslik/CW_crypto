@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Numerics;
 using MyCryptoProject.Core.Interfaces;
 
@@ -15,10 +16,11 @@ namespace MyCryptoProject.Core.Algorithms
             uint P = 0xB7E15163;
             uint Q = 0x9E3779B9;
 
-            // Конвертация ключа в слова (в упрощенном виде)
+
             int c = Math.Max(1, (key.Length + 3) / 4);
             uint[] L = new uint[c];
-            Buffer.BlockCopy(key, 0, L, 0, key.Length);
+            for (int k = key.Length - 1; k >= 0; k--)
+                L[k / 4] = (L[k / 4] << 8) + key[k];
 
             _S[0] = P;
             for (int i = 1; i < 44; i++)
@@ -46,10 +48,10 @@ namespace MyCryptoProject.Core.Algorithms
                 throw new ArgumentException("RC6 block size must be 16 bytes.");
 
             // 1. Превращаем 16 байт в 4 слова по 32 бита (Little Endian)
-            uint A = BitConverter.ToUInt32(block, 0);
-            uint B = BitConverter.ToUInt32(block, 4);
-            uint C = BitConverter.ToUInt32(block, 8);
-            uint D = BitConverter.ToUInt32(block, 12);
+            uint A = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(0));
+            uint B = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(4));
+            uint C = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(8));
+            uint D = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(12));
 
             // 2. Начальное отбеливание (Pre-whitening)
             B += _S[0];
@@ -84,10 +86,10 @@ namespace MyCryptoProject.Core.Algorithms
 
             // 5. Собираем всё обратно в байты
             byte[] result = new byte[16];
-            Buffer.BlockCopy(BitConverter.GetBytes(A), 0, result, 0, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(B), 0, result, 4, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(C), 0, result, 8, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(D), 0, result, 12, 4);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(0), A);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4), B);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(8), C);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(12), D);
 
             return result;
         }
@@ -96,10 +98,10 @@ namespace MyCryptoProject.Core.Algorithms
         {
             if (block.Length != 16)
                 throw new ArgumentException("RC6 block size must be 16 bytes.");
-            uint A = BitConverter.ToUInt32(block, 0);
-            uint B = BitConverter.ToUInt32(block, 4);
-            uint C = BitConverter.ToUInt32(block, 8);
-            uint D = BitConverter.ToUInt32(block, 12);
+            uint A = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(0));
+            uint B = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(4));
+            uint C = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(8));
+            uint D = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(12));
 
             // 1. Обратное финишное отбеливание (вычитаем S[43] и S[42])
             C -= _S[43];
@@ -133,10 +135,10 @@ namespace MyCryptoProject.Core.Algorithms
 
             // 4. Сборка массива
             byte[] result = new byte[16];
-            Buffer.BlockCopy(BitConverter.GetBytes(A), 0, result, 0, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(B), 0, result, 4, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(C), 0, result, 8, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(D), 0, result, 12, 4);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(0), A);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4), B);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(8), C);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(12), D);
 
             return result;
         }

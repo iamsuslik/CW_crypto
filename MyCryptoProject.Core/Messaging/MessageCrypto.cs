@@ -11,7 +11,8 @@ namespace MyCryptoProject.Core.Messaging
             CipherAlgorithm algorithm, byte[] key, CipherMode mode, PaddingMode padding, CipherParams p)
         {
             if (p == null) throw new ArgumentNullException(nameof(p));
-            var cipher = CipherFactory.Create(algorithm, key);      // проверяет длину ключа
+            CipherFactory.CheckKey(key);
+            var cipher = CipherFactory.CreateWithoutKey(algorithm); // ключ установит конструктор контекста (один раз)
             p.Validate(mode, cipher.BlockSizeBytes);
 
             byte[] iv = mode == CipherMode.ECB ? null : p.Iv;

@@ -884,6 +884,7 @@ public static class ClientMessagingChecks
             await alice.RegisterAsync("alice_m", "password123"); await alice.LoginAsync("alice_m", "password123");
             await bob.RegisterAsync("bob_m", "password123"); await bob.LoginAsync("bob_m", "password123");
             await alice.AddContactAsync("bob_m");
+            await bob.AcceptContactRequestAsync(aSession.UserId);
 
             var aStore = new InMemoryLocalStore();
             using var aKeys = await KeyStore.OpenAsync(aStore, "alice-pass", FastIterations);

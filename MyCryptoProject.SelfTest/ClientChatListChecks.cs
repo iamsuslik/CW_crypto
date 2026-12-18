@@ -148,15 +148,20 @@ public static class ClientChatListChecks
         check("Контакты: неизвестный логин даёт ошибку и контакт не появляется", A.IsError && A.StatusText.Length > 0 && A.Contacts.Count == 0);
         A.NewContactLogin = bob.Login;
         await A.AddContactCommand.ExecuteAsync();
-        check("Контакты: добавлен, поле очищено, сообщение об успехе", !A.IsError && A.Contacts.Count == 1 && A.Contacts[0].Login == bob.Login && A.NewContactLogin == "" && A.StatusText.Contains("добавлен"));
+        check("Контакты: заявка отправлена, поле очищено, контакта ещё нет", !A.IsError && A.Contacts.Count == 0 && A.NewContactLogin == "" && A.StatusText.Contains("Заявка"));
+        check("Контакты: исходящая заявка видна, её можно отозвать", A.ContactRequests.Count == 1 && A.ContactRequests[0].Outgoing && A.HasContactRequests
+            && A.CancelContactRequestCommand.CanExecute(A.ContactRequests[0]) && !A.AcceptContactCommand.CanExecute(A.ContactRequests[0]));
         A.NewContactLogin = bob.Login;
         await A.AddContactCommand.ExecuteAsync();
-        check("Контакты: повторное добавление не плодит дубликатов", A.Contacts.Count == 1);
+        check("Контакты: повторная заявка не плодит дубликатов", A.IsError && A.ContactRequests.Count == 1);
 
         await B.RefreshAllAsync();
-        B.NewContactLogin = alice.Login;
-        await B.AddContactCommand.ExecuteAsync();
-        check("Контакты: у собеседника тоже добавлен", B.Contacts.Count == 1);
+        check("Контакты: у собеседника входящая заявка с кнопками", B.ContactRequests.Count == 1 && B.ContactRequests[0].Incoming && B.ContactRequests[0].Login == alice.Login
+            && B.AcceptContactCommand.CanExecute(B.ContactRequests[0]) && B.RejectContactCommand.CanExecute(B.ContactRequests[0]));
+        await B.AcceptContactCommand.ExecuteAsync(B.ContactRequests[0]);
+        check("Контакты: после принятия контакт у собеседника", !B.IsError && B.Contacts.Count == 1 && B.ContactRequests.Count == 0);
+        await A.RefreshAllAsync();
+        check("Контакты: и у отправителя", A.Contacts.Count == 1 && A.Contacts[0].Login == bob.Login && A.ContactRequests.Count == 0);
 
         // создание чата
         alice.Dialogs.OnShow = vmObj => { var v = (NewChatViewModel)vmObj; v.CreateCommand.ExecuteAsync().GetAwaiter().GetResult(); return v.Created != null; };
@@ -236,6 +241,8 @@ public static class ClientChatListChecks
         // отписка
         A.Dispose();
         int before = A.Chats.Count;
+        // удаление контакта взаимное, поэтому для нового чата снова становимся контактами
+        await alice.App.Api.AddContactAsync(bob.Login); await bob.App.Api.AddContactAsync(alice.Login);
         var extra = await alice.Ctx.Chats.CreateChatAsync(bob.Login, CipherAlgorithm.RC6, CipherMode.CBC, PaddingMode.PKCS7);   // служба чатов поднимет ChatsChanged
         await Task.Delay(700);
         check("Dispose: создан ещё один чат, но список после Dispose не меняется", extra.IsOk && A.Chats.Count == before);
@@ -250,6 +257,7 @@ public static class ClientChatListChecks
         var bob = await Person.StartAsync(env, ClientAppChecks.NewLogin());
         var watcher = new ChatsViewModel(bob.App, bob.Ctx, bob.Dialogs, TimeSpan.FromMilliseconds(250));
         await alice.App.Api.AddContactAsync(bob.Login);
+        await bob.App.Api.AddContactAsync(alice.Login); // встречная заявка = принятие
         var made = await alice.Ctx.Chats.CreateChatAsync(bob.Login, CipherAlgorithm.RC6, CipherMode.CBC, PaddingMode.PKCS7);
         check("Самообновление: чат создан", made.IsOk);
         check("Самообновление: приглашение пришло", await ClientAppChecks.Until(() => watcher.Invitations.Count == 1));

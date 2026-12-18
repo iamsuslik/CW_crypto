@@ -64,6 +64,8 @@ namespace MyCryptoProject.Core.Context
             _cipher.SetKey(key);
         }
 
+        public byte[] Delta => _delta == null ? null : (byte[])_delta.Clone();
+
         public static byte[] GenerateIv(int blockSizeBytes)
         {
             byte[] iv = new byte[blockSizeBytes];
@@ -521,8 +523,9 @@ namespace MyCryptoProject.Core.Context
             }
             else
             {
-                delta = new byte[blockSize];
-                for (int i = 0; i < blockSize; i++) delta[i] = 0x5A;
+                // Δ не передана: генерируем случайную (а не постоянную), иначе режим перестал бы быть «Random».
+                // Получить её для передачи второй стороне можно через свойство Delta.
+                delta = GenerateDelta(blockSize);
             }
             delta[delta.Length - 1] |= 1; // нечётная дельта
             return delta;

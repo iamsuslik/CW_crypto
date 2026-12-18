@@ -1,7 +1,3 @@
-// Проверки серверного этапа 3: контакты, чаты, обмен ключами Диффи-Хеллмана через сервер, подключение/отключение.
-// Запускаются из Program.cs: await ChatChecks.RunAsync(Check);
-// Лежат в глобальном пространстве имён, как и ServerChecks.
-
 using System.Net;
 using System.Net.Http.Json;
 using System.Numerics;
@@ -113,35 +109,77 @@ public static class ChatChecks
         var e = new Env(new ChatOptions { MaxContactsPerUser = 3 });
         Guid alice = await e.AddUser("Alice"), bob = await e.AddUser("Bob"), carol = await e.AddUser("Carol"), dave = await e.AddUser("Dave");
 
+        // заявка: A -> B
         var r = await e.ContactSvc.AddAsync(alice, "  BOB ");
-        check("chat contact: add by login (case-insensitive, trimmed)", r.IsOk && r.Value.UserId == bob && r.Value.Login == "Bob");
-        check("chat contact: duplicate -> Conflict", (await e.ContactSvc.AddAsync(alice, "bob")).Status == OpStatus.Conflict);
+        check("chat contact: add by login sends a request (case-insensitive, trimmed)", r.IsOk && r.Value.UserId == bob && r.Value.Login == "Bob" && r.Value.Status == ContactStates.Pending);
+        check("chat contact: duplicate request -> Conflict", (await e.ContactSvc.AddAsync(alice, "bob")).Status == OpStatus.Conflict);
         check("chat contact: self -> InvalidInput", (await e.ContactSvc.AddAsync(alice, "alice")).Status == OpStatus.InvalidInput);
         check("chat contact: unknown login -> NotFound", (await e.ContactSvc.AddAsync(alice, "nobody")).Status == OpStatus.NotFound);
         foreach (string bad in new[] { null, "", "   ", new string('a', 100) })
             check($"chat contact: bad input '{(bad == null ? "null" : bad.Length > 10 ? "long" : bad)}' -> InvalidInput",
                 (await e.ContactSvc.AddAsync(alice, bad)).Status == OpStatus.InvalidInput);
 
+        check("chat contact: a pending request is not a contact yet", (await e.ContactSvc.ListAsync(alice)).Count == 0 && (await e.ContactSvc.ListAsync(bob)).Count == 0);
+        check("chat contact: a pending request does not allow a chat", !await e.Contacts.ExistsAsync(alice, bob));
+        var reqA = await e.ContactSvc.ListRequestsAsync(alice);
+        var reqB = await e.ContactSvc.ListRequestsAsync(bob);
+        check("chat contact: the sender sees an outgoing request", reqA.Count == 1 && reqA[0].UserId == bob && !reqA[0].Incoming);
+        check("chat contact: the receiver sees an incoming request", reqB.Count == 1 && reqB[0].UserId == alice && reqB[0].Incoming && reqB[0].Login == "Alice");
+        check("chat contact: the sender cannot accept his own request", (await e.ContactSvc.AcceptAsync(alice, bob)).Status == OpStatus.NotFound);
+
+        // принятие
+        var acc = await e.ContactSvc.AcceptAsync(bob, alice);
+        check("chat contact: accept -> Ok, accepted", acc.IsOk && acc.Value.UserId == alice && acc.Value.Status == ContactStates.Accepted);
         var list = await e.ContactSvc.ListAsync(alice);
         check("chat contact: list has the one contact", list.Count == 1 && list[0].UserId == bob && list[0].AddedAtUtc.Kind == DateTimeKind.Utc);
-        check("chat contact: relation is one-directional", (await e.ContactSvc.ListAsync(bob)).Count == 0);
+        check("chat contact: after accept the contact is mutual", (await e.ContactSvc.ListAsync(bob)).Count == 1 && await e.Contacts.ExistsAsync(alice, bob) && await e.Contacts.ExistsAsync(bob, alice));
+        check("chat contact: no requests remain", (await e.ContactSvc.ListRequestsAsync(alice)).Count == 0 && (await e.ContactSvc.ListRequestsAsync(bob)).Count == 0);
+        check("chat contact: accept twice -> NotFound", (await e.ContactSvc.AcceptAsync(bob, alice)).Status == OpStatus.NotFound);
+        check("chat contact: adding an existing contact -> Conflict", (await e.ContactSvc.AddAsync(bob, "alice")).Status == OpStatus.Conflict);
 
+        // отклонение
+        check("chat contact: request to carol", (await e.ContactSvc.AddAsync(alice, "carol")).IsOk);
+        check("chat contact: carol rejects -> Ok", (await e.ContactSvc.RejectAsync(carol, alice)).IsOk);
+        check("chat contact: rejected request disappears and gives no contact",
+            (await e.ContactSvc.ListRequestsAsync(alice)).Count == 0 && (await e.ContactSvc.ListAsync(carol)).Count == 0 && !await e.Contacts.ExistsAsync(alice, carol));
+        check("chat contact: reject twice -> NotFound", (await e.ContactSvc.RejectAsync(carol, alice)).Status == OpStatus.NotFound);
+        check("chat contact: after a rejection a new request can be sent", (await e.ContactSvc.AddAsync(alice, "carol")).IsOk);
+
+        // встречная заявка = принятие
+        var counter = await e.ContactSvc.AddAsync(carol, "alice");
+        check("chat contact: a counter-request accepts the pending one", counter.IsOk && counter.Value.Status == ContactStates.Accepted
+            && await e.Contacts.ExistsAsync(alice, carol) && await e.Contacts.ExistsAsync(carol, alice));
+
+        // лимит (3): bob, carol + одна исходящая заявка
         Guid erin = await e.AddUser("Erin");
-        check("chat contact: second contact ok", (await e.ContactSvc.AddAsync(alice, "carol")).IsOk);
-        check("chat contact: third contact ok (limit is 3)", (await e.ContactSvc.AddAsync(alice, "dave")).IsOk);
-        check("chat contact: fourth contact -> LimitReached", (await e.ContactSvc.AddAsync(alice, "erin")).Status == OpStatus.LimitReached);
-        check("chat contact: the refused one was not added", (await e.ContactSvc.ListAsync(alice)).Count == 3);
+        check("chat contact: third entry ok (limit is 3)", (await e.ContactSvc.AddAsync(alice, "dave")).IsOk);
+        check("chat contact: fourth -> LimitReached", (await e.ContactSvc.AddAsync(alice, "erin")).Status == OpStatus.LimitReached);
+        check("chat contact: the refused one was not added", (await e.ContactSvc.ListRequestsAsync(alice)).Count == 1);
 
+        // отзыв своей заявки и удаление контакта
+        check("chat contact: withdraw own request -> Ok", (await e.ContactSvc.RemoveAsync(alice, dave)).IsOk);
+        check("chat contact: dave no longer sees it", (await e.ContactSvc.ListRequestsAsync(dave)).Count == 0);
+        check("chat contact: the receiver cannot reject a withdrawn request", (await e.ContactSvc.RejectAsync(dave, alice)).Status == OpStatus.NotFound);
         check("chat contact: remove ok", (await e.ContactSvc.RemoveAsync(alice, bob)).IsOk);
+        check("chat contact: removal is mutual", (await e.ContactSvc.ListAsync(bob)).Count == 0 && !await e.Contacts.ExistsAsync(bob, alice));
         check("chat contact: remove twice -> NotFound", (await e.ContactSvc.RemoveAsync(alice, bob)).Status == OpStatus.NotFound);
+        check("chat contact: the other side cannot remove it again -> NotFound", (await e.ContactSvc.RemoveAsync(bob, alice)).Status == OpStatus.NotFound);
         check("chat contact: remove unknown id -> NotFound", (await e.ContactSvc.RemoveAsync(alice, Guid.NewGuid())).Status == OpStatus.NotFound);
         check("chat contact: removing frees the limit slot", (await e.ContactSvc.AddAsync(alice, "erin")).IsOk);
+
+        // лимит принимающей стороны
+        var e3 = new Env(new ChatOptions { MaxContactsPerUser = 1 });
+        Guid p1 = await e3.AddUser("P1"), p2 = await e3.AddUser("P2"), p3 = await e3.AddUser("P3");
+        await e3.ContactSvc.AddAsync(p1, "p3");
+        await e3.ContactSvc.AddAsync(p2, "p3");
+        check("chat contact: the receiver's limit is checked on accept", (await e3.ContactSvc.AcceptAsync(p3, p1)).IsOk
+            && (await e3.ContactSvc.AcceptAsync(p3, p2)).Status == OpStatus.LimitReached);
 
         // параллельное добавление одной пары: успех ровно у одного запроса
         var e2 = new Env();
         Guid x = await e2.AddUser("X"), y = await e2.AddUser("Y");
         var results = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => e2.ContactSvc.AddAsync(x, "y"))));
-        check("chat contact: 20 parallel adds of one pair: exactly one succeeds", results.Count(z => z.IsOk) == 1 && results.Count(z => z.Status == OpStatus.Conflict) == 19);
+        check("chat contact: 20 parallel requests of one pair: exactly one succeeds", results.Count(z => z.IsOk) == 1 && results.Count(z => z.Status == OpStatus.Conflict) == 19);
     }
 
     // ------------------------------------------------------------------
@@ -677,6 +715,20 @@ public static class ChatChecks
             var unknown = await Send(HttpMethod.Post, "/contacts", alice, new AddContactRequest("nobody_h"));
             check("chat http: unknown login -> 404 not_found", unknown.StatusCode == HttpStatusCode.NotFound && (await unknown.Content.ReadFromJsonAsync<ApiError>()).Code == "not_found");
             check("chat http: self as contact -> 400 invalid_input", (await Send(HttpMethod.Post, "/contacts", alice, new AddContactRequest("alice_h"))).StatusCode == HttpStatusCode.BadRequest);
+            check("chat http: add contact sends a pending request", addBody.Status == ContactStates.Pending);
+            var pendingList = await (await Send(HttpMethod.Get, "/contacts", alice)).Content.ReadFromJsonAsync<List<ContactInfo>>();
+            check("chat http: a pending request is not in GET /contacts", pendingList.Count == 0);
+            var bobRequests = await (await Send(HttpMethod.Get, "/contacts/requests", bob)).Content.ReadFromJsonAsync<List<ContactRequestInfo>>();
+            check("chat http: GET /contacts/requests shows the incoming request", bobRequests.Count == 1 && bobRequests[0].UserId == aliceId && bobRequests[0].Incoming);
+            check("chat http: accept a request that does not exist -> 404", (await Send(HttpMethod.Post, $"/contacts/requests/{carolId}/accept", bob)).StatusCode == HttpStatusCode.NotFound);
+            var noChat = await Send(HttpMethod.Post, "/chats", alice, new CreateChatRequest("bob_h", "RC6", "CBC", "PKCS7", "modp2048", new DiffieHellman(DhGroup.Modp2048).GetPublicKeyBytes()));
+            check("chat http: a chat with an unconfirmed contact is refused", !noChat.IsSuccessStatusCode);
+            var accept = await Send(HttpMethod.Post, $"/contacts/requests/{aliceId}/accept", bob);
+            check("chat http: accept -> 200 accepted", accept.StatusCode == HttpStatusCode.OK && (await accept.Content.ReadFromJsonAsync<ContactInfo>()).Status == ContactStates.Accepted);
+            // отклонение: carol -> bob, bob отклоняет
+            await Send(HttpMethod.Post, "/contacts", carol, new AddContactRequest("bob_h"));
+            check("chat http: reject -> 204", (await Send(HttpMethod.Post, $"/contacts/requests/{carolId}/reject", bob)).StatusCode == HttpStatusCode.NoContent);
+            check("chat http: reject again -> 404", (await Send(HttpMethod.Post, $"/contacts/requests/{carolId}/reject", bob)).StatusCode == HttpStatusCode.NotFound);
             var contacts = await (await Send(HttpMethod.Get, "/contacts", alice)).Content.ReadFromJsonAsync<List<ContactInfo>>();
             check("chat http: GET /contacts", contacts.Count == 1 && contacts[0].Login == "bob_h");
 
@@ -690,7 +742,8 @@ public static class ChatChecks
                 && chat.Algorithm == "Twofish" && chat.Mode == "RandomDelta" && chat.Padding == "Iso10126");
             string chatUrl = "/chats/" + chat.ChatId;
 
-            var nonContact = await Send(HttpMethod.Post, "/chats", bob, new CreateChatRequest("alice_h", "RC6", "CBC", "PKCS7", "modp2048", b.GetPublicKeyBytes()));
+            // carol не в контактах у bob (её заявку он отклонил)
+            var nonContact = await Send(HttpMethod.Post, "/chats", carol, new CreateChatRequest("bob_h", "RC6", "CBC", "PKCS7", "modp2048", b.GetPublicKeyBytes()));
             check("chat http: peer not in contacts -> 403 forbidden", nonContact.StatusCode == HttpStatusCode.Forbidden && (await nonContact.Content.ReadFromJsonAsync<ApiError>()).Code == "forbidden");
             var badAlg = await Send(HttpMethod.Post, "/chats", alice, new CreateChatRequest("bob_h", "AES", "CBC", "PKCS7", "modp2048", a.GetPublicKeyBytes()));
             check("chat http: unknown algorithm -> 400 invalid_input", badAlg.StatusCode == HttpStatusCode.BadRequest);

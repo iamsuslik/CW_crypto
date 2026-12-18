@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+﻿using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using MyCryptoProject.Server.Data.Abstractions;
 using MyCryptoProject.Server.Data.Entities;
@@ -22,21 +22,63 @@ namespace MyCryptoProject.Server.Data.Ef
             }
             catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteErrorCode: SqliteConstraint })
             {
-                _db.Entry(contact).State = EntityState.Detached;
                 return false;
             }
+            finally
+            {
+                _db.Entry(contact).State = EntityState.Detached;
+            }
         }
+
+        public Task<Contact> FindAsync(Guid ownerId, Guid contactUserId, CancellationToken ct = default)
+            => _db.Contacts.AsNoTracking().FirstOrDefaultAsync(c => c.OwnerId == ownerId && c.ContactUserId == contactUserId, ct);
+
+        public async Task<bool> AcceptAsync(Guid requesterId, Guid accepterId, DateTime nowUtc, CancellationToken ct = default)
+        {
+            // Обе записи меняются в одной транзакции: либо контакт появляется у обоих, либо ни у кого
+            await using var tx = await _db.Database.BeginTransactionAsync(ct);
+            int rows = await _db.Contacts
+                .Where(c => c.OwnerId == requesterId && c.ContactUserId == accepterId && c.Status == ContactStatus.Pending)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, ContactStatus.Accepted), ct);
+            if (rows != 1) return false;
+
+            // Встречная строка: если была встречная заявка — подтверждаем её, иначе создаём
+            int back = await _db.Contacts
+                .Where(c => c.OwnerId == accepterId && c.ContactUserId == requesterId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, ContactStatus.Accepted), ct);
+            if (back == 0)
+            {
+                var mirror = new Contact { OwnerId = accepterId, ContactUserId = requesterId, Status = ContactStatus.Accepted, CreatedAtUtc = nowUtc };
+                _db.Contacts.Add(mirror);
+                await _db.SaveChangesAsync(ct);
+                _db.Entry(mirror).State = EntityState.Detached;
+            }
+            await tx.CommitAsync(ct);
+            return true;
+        }
+
+        public async Task<bool> RemovePendingAsync(Guid requesterId, Guid recipientId, CancellationToken ct = default)
+            => await _db.Contacts
+                   .Where(c => c.OwnerId == requesterId && c.ContactUserId == recipientId && c.Status == ContactStatus.Pending)
+                   .ExecuteDeleteAsync(ct) > 0;
 
         public async Task<bool> RemoveAsync(Guid ownerId, Guid contactUserId, CancellationToken ct = default)
             => await _db.Contacts.Where(c => c.OwnerId == ownerId && c.ContactUserId == contactUserId)
                    .ExecuteDeleteAsync(ct) > 0;
 
         public Task<bool> ExistsAsync(Guid ownerId, Guid contactUserId, CancellationToken ct = default)
-            => _db.Contacts.AsNoTracking().AnyAsync(c => c.OwnerId == ownerId && c.ContactUserId == contactUserId, ct);
+            => _db.Contacts.AsNoTracking().AnyAsync(c => c.OwnerId == ownerId && c.ContactUserId == contactUserId
+                                                         && c.Status == ContactStatus.Accepted, ct);
 
         public async Task<IReadOnlyList<Contact>> ListAsync(Guid ownerId, CancellationToken ct = default)
             => await _db.Contacts.AsNoTracking()
                    .Where(c => c.OwnerId == ownerId)
+                   .OrderBy(c => c.CreatedAtUtc)
+                   .ToListAsync(ct);
+
+        public async Task<IReadOnlyList<Contact>> ListIncomingAsync(Guid userId, CancellationToken ct = default)
+            => await _db.Contacts.AsNoTracking()
+                   .Where(c => c.ContactUserId == userId && c.Status == ContactStatus.Pending)
                    .OrderBy(c => c.CreatedAtUtc)
                    .ToListAsync(ct);
 

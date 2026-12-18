@@ -553,13 +553,18 @@ public static class ClientChecks
             var addSelf = await alice.AddContactAsync("alice_c");
             check("real server: adding yourself is refused", !addSelf.IsOk);
             var add = await alice.AddContactAsync("bob_c");
-            check("real server: adding a contact succeeds", add.IsOk && add.Value.UserId == bobId && add.Value.Login == "bob_c");
+            check("real server: adding a contact sends a request", add.IsOk && add.Value.UserId == bobId && add.Value.Login == "bob_c" && add.Value.Status == "pending");
+            var bobReq = await bob.GetContactRequestsAsync();
+            check("real server: bob sees the incoming request", bobReq.IsOk && bobReq.Value.Count == 1 && bobReq.Value[0].Incoming && bobReq.Value[0].Login == "alice_c");
+            var acceptedReq = await bob.AcceptContactRequestAsync(bobReq.Value[0].UserId);
+            check("real server: bob accepts it", acceptedReq.IsOk && acceptedReq.Value.Status == "accepted");
             var contacts = await alice.GetContactsAsync();
             check("real server: the contact is listed", contacts.IsOk && contacts.Value.Count == 1 && contacts.Value[0].UserId == bobId);
             var removed = await alice.RemoveContactAsync(bobId);
             check("real server: removing the contact succeeds", removed.IsOk);
             check("real server: and the list is empty again", (await alice.GetContactsAsync()).Value.Count == 0);
             await alice.AddContactAsync("bob_c");
+            await bob.AddContactAsync("alice_c"); // встречная заявка = принятие
 
             // --- чат
             byte[] keyA = NewDhKey(), keyB = NewDhKey();

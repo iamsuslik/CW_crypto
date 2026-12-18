@@ -32,20 +32,28 @@ namespace MyCryptoProject.Core.Algorithms
     
         public static ISymmetricCipher Create(CipherAlgorithm algorithm, byte[] key)
         {
+            CheckKey(key);
+            ISymmetricCipher cipher = CreateWithoutKey(algorithm);
+            cipher.SetKey(key);
+            return cipher;
+        }
+
+        public static ISymmetricCipher CreateWithoutKey(CipherAlgorithm algorithm)
+        {
+            switch (algorithm)
+            {
+                case CipherAlgorithm.RC6: return new RC6Cipher();
+                case CipherAlgorithm.Twofish: return new TwofishCipher();
+                default: throw new NotSupportedException($"Алгоритм {algorithm} не поддерживается.");
+            }
+        }
+
+        public static void CheckKey(byte[] key)
+        {
             if (key == null) throw new ArgumentNullException(nameof(key));
             if (!IsValidKeyLength(key.Length))
                 throw new ArgumentException(
                     $"Длина ключа должна быть 16, 24 или 32 байта, получено {key.Length}.", nameof(key));
-
-            ISymmetricCipher cipher;
-            switch (algorithm)
-            {
-                case CipherAlgorithm.RC6: cipher = new RC6Cipher(); break;
-                case CipherAlgorithm.Twofish: cipher = new TwofishCipher(); break;
-                default: throw new NotSupportedException($"Алгоритм {algorithm} не поддерживается.");
-            }
-            cipher.SetKey(key);
-            return cipher;
         }
 
         public static CipherAlgorithm Parse(string name)

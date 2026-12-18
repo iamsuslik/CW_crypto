@@ -943,6 +943,7 @@ public static partial class FragmentChecks
             var (carolId, carol) = await Join("carol_f");
 
             await Send(HttpMethod.Post, "/contacts", alice, new AddContactRequest("bob_f"));
+            await Send(HttpMethod.Post, $"/contacts/requests/{aliceId}/accept", bob);
             var created = await (await Send(HttpMethod.Post, "/chats", alice,
                 new CreateChatRequest("bob_f", "Twofish", "CBC", "PKCS7", "modp2048", DhKey))).Content.ReadFromJsonAsync<ChatInfo>();
             string chatUrl = "/chats/" + created.ChatId;
@@ -1171,6 +1172,7 @@ public static partial class FragmentChecks
             }
             string ta = await Login("ann_b"), tb = await Login("ben_b");
             await Post("/contacts", ta, new AddContactRequest("ben_b"));
+            await Post("/contacts", tb, new AddContactRequest("ann_b")); // встречная заявка = принятие
             var ch = await (await Post("/chats", ta, new CreateChatRequest("ben_b", "RC6", "CBC", "PKCS7", "modp2048", DhKey))).Content.ReadFromJsonAsync<ChatInfo>();
             var acc = await Post("/chats/" + ch.ChatId + "/accept", tb, new AcceptChatRequest(DhKey));
             check("fragment http: chat operations survive a dead broker (observer failure is logged, not fatal)", acc.StatusCode == HttpStatusCode.OK);

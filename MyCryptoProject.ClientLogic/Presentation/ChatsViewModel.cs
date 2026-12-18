@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using MyCryptoProject.ClientLogic.Api;
 using MyCryptoProject.ClientLogic.Chats;
 using MyCryptoProject.Contracts.Chats;
+using MyCryptoProject.Contracts.Contacts;
 
 namespace MyCryptoProject.ClientLogic.Presentation
 {
@@ -28,10 +29,14 @@ namespace MyCryptoProject.ClientLogic.Presentation
         public ObservableCollection<ChatItem> Chats { get; } = new();
         public ObservableCollection<InvitationItem> Invitations { get; } = new();
         public ObservableCollection<ContactItem> Contacts { get; } = new();
+        public ObservableCollection<ContactRequestItem> ContactRequests { get; } = new();
 
         public AsyncRelayCommand RefreshCommand { get; }
         public AsyncRelayCommand AddContactCommand { get; }
         public AsyncRelayCommand RemoveContactCommand { get; }
+        public AsyncRelayCommand AcceptContactCommand { get; }
+        public AsyncRelayCommand RejectContactCommand { get; }
+        public AsyncRelayCommand CancelContactRequestCommand { get; }
         public AsyncRelayCommand NewChatCommand { get; }
         public AsyncRelayCommand AcceptCommand { get; }
         public AsyncRelayCommand RejectCommand { get; }
@@ -52,6 +57,9 @@ namespace MyCryptoProject.ClientLogic.Presentation
             RefreshCommand = new AsyncRelayCommand(ct => RefreshAllAsync(), null, ui);
             AddContactCommand = new AsyncRelayCommand(AddContactAsync, () => !string.IsNullOrWhiteSpace(NewContactLogin), ui);
             RemoveContactCommand = new AsyncRelayCommand((o, ct) => RemoveContactAsync(o as ContactItem, ct), o => o is ContactItem, ui);
+            AcceptContactCommand = new AsyncRelayCommand((o, ct) => AcceptContactAsync(o as ContactRequestItem, ct), o => o is ContactRequestItem { Incoming: true }, ui);
+            RejectContactCommand = new AsyncRelayCommand((o, ct) => RejectContactAsync(o as ContactRequestItem, ct), o => o is ContactRequestItem { Incoming: true }, ui);
+            CancelContactRequestCommand = new AsyncRelayCommand((o, ct) => CancelContactRequestAsync(o as ContactRequestItem, ct), o => o is ContactRequestItem { Incoming: false }, ui);
             NewChatCommand = new AsyncRelayCommand(ct => NewChatAsync(), null, ui);
             AcceptCommand = new AsyncRelayCommand((o, ct) => AcceptAsync(o as InvitationItem, ct), o => o is InvitationItem, ui);
             RejectCommand = new AsyncRelayCommand((o, ct) => RejectAsync(o as InvitationItem, ct), o => o is InvitationItem, ui);
@@ -63,6 +71,7 @@ namespace MyCryptoProject.ClientLogic.Presentation
             Invitations.CollectionChanged += OnListChanged;
             Chats.CollectionChanged += OnListChanged;
             Contacts.CollectionChanged += OnListChanged;
+            ContactRequests.CollectionChanged += OnListChanged;
 
             _ctx.Chats.ChatsChanged += OnChatsChanged;
             _ctx.Chats.InvitationReceived += OnInvitationReceived;
@@ -78,13 +87,14 @@ namespace MyCryptoProject.ClientLogic.Presentation
             {
                 try { await Task.Delay(every, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { return; }
-                _app.Dispatcher.Post(() => { if (!_disposed) _ = SafeRefreshAsync(); });
+                _app.Dispatcher.Post(() => { if (!_disposed) _ = SafeRefreshAsync(withContacts: true); });
             }
         }
 
         private IEnumerable<AsyncRelayCommand> AllCommands()
         {
             yield return RefreshCommand; yield return AddContactCommand; yield return RemoveContactCommand; yield return NewChatCommand;
+            yield return AcceptContactCommand; yield return RejectContactCommand; yield return CancelContactRequestCommand;
             yield return AcceptCommand; yield return RejectCommand; yield return CloseChatCommand; yield return ConnectCommand; yield return DisconnectCommand;
         }
 
@@ -131,6 +141,7 @@ namespace MyCryptoProject.ClientLogic.Presentation
         public bool HasInvitations => Invitations.Count > 0;
         public bool HasNoChats => Chats.Count == 0;
         public bool HasNoContacts => Contacts.Count == 0;
+        public bool HasContactRequests => ContactRequests.Count > 0;
 
 
         public string FingerprintText => SelectedChat != null && SelectedChat.IsClosed ? "" : string.IsNullOrEmpty(_fingerprint)
@@ -152,6 +163,7 @@ namespace MyCryptoProject.ClientLogic.Presentation
         private void OnListChanged(object sender, NotifyCollectionChangedEventArgs e)
         {
             OnPropertyChanged(nameof(HasInvitations)); OnPropertyChanged(nameof(HasNoChats)); OnPropertyChanged(nameof(HasNoContacts));
+            OnPropertyChanged(nameof(HasContactRequests));
         }
 
         private void RefreshCommands()
@@ -195,9 +207,14 @@ namespace MyCryptoProject.ClientLogic.Presentation
             });
         }
 
-        private async Task SafeRefreshAsync()
+        private async Task SafeRefreshAsync(bool withContacts = false)
         {
-            try { await RefreshAsync(); }
+            try
+            {
+                await RefreshAsync();
+                // заявки в контакты приходят без push-уведомления, поэтому при автообновлении перечитываем и их
+                if (withContacts && !_disposed) await LoadContactsAsync();
+            }
             catch (Exception ex) { OnUnexpected(ex); }
         }
 
@@ -320,6 +337,15 @@ namespace MyCryptoProject.ClientLogic.Presentation
             foreach (var c in r.Value.OrderBy(c => c.Login, StringComparer.OrdinalIgnoreCase))
                 desired.Add(Contacts.FirstOrDefault(x => x.UserId == c.UserId) ?? new ContactItem(c.UserId, c.Login));
             SyncList(Contacts, desired);
+
+            var req = await _app.Api.GetContactRequestsAsync();
+            if (_disposed) return;
+            if (!req.IsOk) { Fail(ChatService.Text(req.Error)); return; }
+            var desiredReq = new List<ContactRequestItem>();
+            foreach (var q in req.Value.OrderByDescending(q => q.Incoming).ThenBy(q => q.Login, StringComparer.OrdinalIgnoreCase))
+                desiredReq.Add(ContactRequests.FirstOrDefault(x => x.UserId == q.UserId && x.Incoming == q.Incoming)
+                               ?? new ContactRequestItem(q.UserId, q.Login, q.Incoming));
+            SyncList(ContactRequests, desiredReq);
         }
 
         private async Task UpdateFingerprintAsync()
@@ -347,7 +373,36 @@ namespace MyCryptoProject.ClientLogic.Presentation
             var r = await _app.Api.AddContactAsync(login, ct);
             if (!r.IsOk) { Fail(ChatService.Text(r.Error)); return; }
             NewContactLogin = "";
-            Info("Контакт " + r.Value.Login + " добавлен.");
+            Info(r.Value.Status == ContactStates.Pending
+                ? "Заявка пользователю " + r.Value.Login + " отправлена. Контакт появится, когда он её примет."
+                : "Контакт " + r.Value.Login + " добавлен.");
+            await LoadContactsAsync();
+        }
+
+        private async Task AcceptContactAsync(ContactRequestItem request, CancellationToken ct)
+        {
+            if (request == null || !request.Incoming) return;
+            var r = await _app.Api.AcceptContactRequestAsync(request.UserId, ct);
+            if (!r.IsOk) Fail(ChatService.Text(r.Error));
+            else Info("Заявка от " + request.Login + " принята: контакт добавлен.");
+            await LoadContactsAsync();
+        }
+
+        private async Task RejectContactAsync(ContactRequestItem request, CancellationToken ct)
+        {
+            if (request == null || !request.Incoming) return;
+            var r = await _app.Api.RejectContactRequestAsync(request.UserId, ct);
+            if (!r.IsOk) Fail(ChatService.Text(r.Error));
+            else Info("Заявка от " + request.Login + " отклонена.");
+            await LoadContactsAsync();
+        }
+
+        private async Task CancelContactRequestAsync(ContactRequestItem request, CancellationToken ct)
+        {
+            if (request == null || request.Incoming) return;
+            var r = await _app.Api.RemoveContactAsync(request.UserId, ct);
+            if (!r.IsOk) Fail(ChatService.Text(r.Error));
+            else Info("Заявка пользователю " + request.Login + " отозвана.");
             await LoadContactsAsync();
         }
 

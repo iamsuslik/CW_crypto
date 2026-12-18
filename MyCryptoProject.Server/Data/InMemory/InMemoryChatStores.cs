@@ -1,4 +1,4 @@
-using MyCryptoProject.Server.Data.Abstractions;
+﻿using MyCryptoProject.Server.Data.Abstractions;
 using MyCryptoProject.Server.Data.Entities;
 
 namespace MyCryptoProject.Server.Data.InMemory
@@ -10,13 +10,47 @@ namespace MyCryptoProject.Server.Data.InMemory
 
         private static Contact Copy(Contact c) => new()
         {
-            OwnerId = c.OwnerId, ContactUserId = c.ContactUserId, CreatedAtUtc = c.CreatedAtUtc
+            OwnerId = c.OwnerId, ContactUserId = c.ContactUserId, Status = c.Status, CreatedAtUtc = c.CreatedAtUtc
         };
 
         public Task<bool> TryAddAsync(Contact contact, CancellationToken ct = default)
         {
             lock (_lock)
                 return Task.FromResult(_items.TryAdd((contact.OwnerId, contact.ContactUserId), Copy(contact)));
+        }
+
+        public Task<Contact> FindAsync(Guid ownerId, Guid contactUserId, CancellationToken ct = default)
+        {
+            lock (_lock)
+                return Task.FromResult(_items.TryGetValue((ownerId, contactUserId), out var c) ? Copy(c) : null);
+        }
+
+        public Task<bool> AcceptAsync(Guid requesterId, Guid accepterId, DateTime nowUtc, CancellationToken ct = default)
+        {
+            lock (_lock)
+            {
+                if (!_items.TryGetValue((requesterId, accepterId), out var req) || req.Status != ContactStatus.Pending)
+                    return Task.FromResult(false);
+                req.Status = ContactStatus.Accepted;
+                if (_items.TryGetValue((accepterId, requesterId), out var back))
+                    back.Status = ContactStatus.Accepted;
+                else
+                    _items[(accepterId, requesterId)] = new Contact
+                    {
+                        OwnerId = accepterId, ContactUserId = requesterId, Status = ContactStatus.Accepted, CreatedAtUtc = nowUtc
+                    };
+                return Task.FromResult(true);
+            }
+        }
+
+        public Task<bool> RemovePendingAsync(Guid requesterId, Guid recipientId, CancellationToken ct = default)
+        {
+            lock (_lock)
+            {
+                if (!_items.TryGetValue((requesterId, recipientId), out var c) || c.Status != ContactStatus.Pending)
+                    return Task.FromResult(false);
+                return Task.FromResult(_items.Remove((requesterId, recipientId)));
+            }
         }
 
         public Task<bool> RemoveAsync(Guid ownerId, Guid contactUserId, CancellationToken ct = default)
@@ -26,7 +60,8 @@ namespace MyCryptoProject.Server.Data.InMemory
 
         public Task<bool> ExistsAsync(Guid ownerId, Guid contactUserId, CancellationToken ct = default)
         {
-            lock (_lock) return Task.FromResult(_items.ContainsKey((ownerId, contactUserId)));
+            lock (_lock)
+                return Task.FromResult(_items.TryGetValue((ownerId, contactUserId), out var c) && c.Status == ContactStatus.Accepted);
         }
 
         public Task<IReadOnlyList<Contact>> ListAsync(Guid ownerId, CancellationToken ct = default)
@@ -35,6 +70,19 @@ namespace MyCryptoProject.Server.Data.InMemory
             {
                 IReadOnlyList<Contact> list = _items.Values
                     .Where(c => c.OwnerId == ownerId)
+                    .OrderBy(c => c.CreatedAtUtc)
+                    .Select(Copy)
+                    .ToList();
+                return Task.FromResult(list);
+            }
+        }
+
+        public Task<IReadOnlyList<Contact>> ListIncomingAsync(Guid userId, CancellationToken ct = default)
+        {
+            lock (_lock)
+            {
+                IReadOnlyList<Contact> list = _items.Values
+                    .Where(c => c.ContactUserId == userId && c.Status == ContactStatus.Pending)
                     .OrderBy(c => c.CreatedAtUtc)
                     .Select(Copy)
                     .ToList();

@@ -96,6 +96,7 @@ public static class ClientConversationChecks
         {
             var d = new Duo { A = await Side.StartAsync(env, tuneAlice), B = await Side.StartAsync(env) };
             await d.A.App.Api.AddContactAsync(d.B.Login);
+            await d.B.App.Api.AddContactAsync(d.A.Login); // встречная заявка = принятие
             var made = await d.A.Ctx.Chats.CreateChatAsync(d.B.Login, alg, mode, pad);
             d.ChatId = made.Value.ChatId;
             await ClientAppChecks.Until(() => d.B.Ctx.Chats.Invitations.Count == 1);

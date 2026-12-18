@@ -195,7 +195,38 @@
                                 <Button DockPanel.Dock="Right" Content="Добавить" Margin="8,0,0,0" MinWidth="80" Command="{Binding AddContactCommand}" />
                                 <TextBox Text="{Binding NewContactLogin, UpdateSourceTrigger=PropertyChanged}" Margin="0" />
                             </DockPanel>
-                            <TextBlock DockPanel.Dock="Top" Text="Введите логин пользователя и нажмите «Добавить»." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,8" />
+                            <TextBlock DockPanel.Dock="Top" Text="Введите логин пользователя и нажмите «Добавить»: ему уйдёт заявка, контакт появится после её принятия." TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,8" />
+
+                            <!-- заявки в контакты: показываются, только когда они есть -->
+                            <Border DockPanel.Dock="Top" Margin="0,0,0,8" Padding="8" Background="#FFF8E1" BorderBrush="#FFE082" BorderThickness="1"
+                                    Visibility="{Binding HasContactRequests, Converter={StaticResource BoolToVisibility}}">
+                                <StackPanel>
+                                    <TextBlock Text="Заявки" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                    <ItemsControl ItemsSource="{Binding ContactRequests}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="0,0,0,8">
+                                                    <TextBlock Text="{Binding Login}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding Details}" Foreground="{StaticResource MutedBrush}" FontSize="12" />
+                                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0"
+                                                                Visibility="{Binding Incoming, Converter={StaticResource BoolToVisibility}}">
+                                                        <Button Content="Принять" MinWidth="80"
+                                                                Command="{Binding DataContext.AcceptContactCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Content="Отклонить" MinWidth="80"
+                                                                Command="{Binding DataContext.RejectContactCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                CommandParameter="{Binding}" />
+                                                    </StackPanel>
+                                                    <Button Content="Отозвать" MinWidth="80" HorizontalAlignment="Left" Margin="0,4,0,0"
+                                                            Visibility="{Binding Outgoing, Converter={StaticResource BoolToVisibility}}"
+                                                            Command="{Binding DataContext.CancelContactRequestCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            CommandParameter="{Binding}" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
                             <Grid>
                                 <ListBox ItemsSource="{Binding Contacts}" HorizontalContentAlignment="Stretch" BorderThickness="0">
                                     <ListBox.ItemTemplate>

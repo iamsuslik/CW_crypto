@@ -35,6 +35,18 @@ namespace MyCryptoProject.ClientLogic.Presentation
         public override string ToString() => Login;
     }
 
+    // Заявка в контакты: входящая или исходящая
+    public sealed class ContactRequestItem
+    {
+        public Guid UserId { get; }
+        public string Login { get; }
+        public bool Incoming { get; }
+        public bool Outgoing => !Incoming;
+        public string Details => Incoming ? "хочет добавить вас в контакты" : "заявка отправлена, ждём ответа";
+        public ContactRequestItem(Guid userId, string login, bool incoming) { UserId = userId; Login = login; Incoming = incoming; }
+        public override string ToString() => Login;
+    }
+
     public sealed class InvitationItem
     {
         public Guid ChatId { get; }

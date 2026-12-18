@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Numerics;
 using MyCryptoProject.Core.Interfaces;
 
@@ -92,8 +93,8 @@ namespace MyCryptoProject.Core.Algorithms
             uint[] Me = new uint[k], Mo = new uint[k];
             for (int i = 0; i < k; i++)
             {
-                Me[i] = BitConverter.ToUInt32(pk, 8 * i);
-                Mo[i] = BitConverter.ToUInt32(pk, 8 * i + 4);
+                Me[i] = BinaryPrimitives.ReadUInt32LittleEndian(pk.AsSpan(8 * i));
+                Mo[i] = BinaryPrimitives.ReadUInt32LittleEndian(pk.AsSpan(8 * i + 4));
             }
 
             // RS: s_i для i = 0..k-1, затем список L = (s_{k-1}, ..., s_0)
@@ -108,7 +109,7 @@ namespace MyCryptoProject.Core.Algorithms
                         sum ^= GfMult(pk[8 * i + c], RS_Matrix[r, c], RS_POLY);
                     s[r] = sum;
                 }
-                Sl[k - 1 - i] = BitConverter.ToUInt32(s, 0);
+                Sl[k - 1 - i] = BinaryPrimitives.ReadUInt32LittleEndian(s.AsSpan(0));
             }
 
             const uint rho = 0x01010101;
@@ -172,10 +173,10 @@ namespace MyCryptoProject.Core.Algorithms
         public byte[] EncryptBlock(byte[] block)
         {
             // Input Whitening
-            uint x0 = BitConverter.ToUInt32(block, 0) ^ _subKeys[0];
-            uint x1 = BitConverter.ToUInt32(block, 4) ^ _subKeys[1];
-            uint x2 = BitConverter.ToUInt32(block, 8) ^ _subKeys[2];
-            uint x3 = BitConverter.ToUInt32(block, 12) ^ _subKeys[3];
+            uint x0 = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(0)) ^ _subKeys[0];
+            uint x1 = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(4)) ^ _subKeys[1];
+            uint x2 = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(8)) ^ _subKeys[2];
+            uint x3 = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(12)) ^ _subKeys[3];
 
             // 16 раундов
             for (int r = 0; r < 16; r++)
@@ -200,19 +201,19 @@ namespace MyCryptoProject.Core.Algorithms
             uint c3 = x1 ^ _subKeys[7];
 
             byte[] result = new byte[16];
-            BitConverter.GetBytes(c0).CopyTo(result, 0);
-            BitConverter.GetBytes(c1).CopyTo(result, 4);
-            BitConverter.GetBytes(c2).CopyTo(result, 8);
-            BitConverter.GetBytes(c3).CopyTo(result, 12);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(0), c0);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4), c1);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(8), c2);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(12), c3);
             return result;
         }
 
         public byte[] DecryptBlock(byte[] block)
         {
-            uint c0 = BitConverter.ToUInt32(block, 0) ^ _subKeys[4];
-            uint c1 = BitConverter.ToUInt32(block, 4) ^ _subKeys[5];
-            uint c2 = BitConverter.ToUInt32(block, 8) ^ _subKeys[6];
-            uint c3 = BitConverter.ToUInt32(block, 12) ^ _subKeys[7];
+            uint c0 = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(0)) ^ _subKeys[4];
+            uint c1 = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(4)) ^ _subKeys[5];
+            uint c2 = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(8)) ^ _subKeys[6];
+            uint c3 = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(12)) ^ _subKeys[7];
 
             uint x2 = c0;
             uint x3 = c1;
@@ -241,10 +242,10 @@ namespace MyCryptoProject.Core.Algorithms
             uint p3 = x3 ^ _subKeys[3];
 
             byte[] result = new byte[16];
-            BitConverter.GetBytes(p0).CopyTo(result, 0);
-            BitConverter.GetBytes(p1).CopyTo(result, 4);
-            BitConverter.GetBytes(p2).CopyTo(result, 8);
-            BitConverter.GetBytes(p3).CopyTo(result, 12);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(0), p0);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4), p1);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(8), p2);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(12), p3);
             return result;
         }
 
